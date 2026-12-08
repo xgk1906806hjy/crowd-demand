@@ -33,12 +33,15 @@ check_prereq() {
   cron=$(grep -E '^CRON_SECRET=' deploy/.env.production | cut -d= -f2- || true)
   [ ${#cron} -ge 16 ] || fail "CRON_SECRET 长度需至少 16 字符（openssl rand -hex 24）"
 
-  # 合规红线提前拦截：生产语义下不允许 Mock 支付（避免容器启动即崩溃）
-  local app_env pay
+  # 合规红线提前拦截：生产语义下不允许 Mock 外部适配器（避免容器启动即崩溃）
+  # 平台不碰钱，需要真实接入的只有短信 / 邮件 / 实名三类。
+  local app_env bad=""
   app_env=$(envval APP_ENV production)
-  pay=$(envval PAYMENT_ADAPTER mock)
-  if [ "$app_env" != "demo" ] && [ "$pay" = "mock" ]; then
-    fail "PAYMENT_ADAPTER=mock 且 APP_ENV=${app_env}：生产环境禁止 Mock 支付。若为内部演示实例，请显式设置 APP_ENV=demo。"
+  if [ "$(envval SMS_ADAPTER mock)" = "mock" ]; then bad="${bad} SMS_ADAPTER"; fi
+  if [ "$(envval EMAIL_ADAPTER mock)" = "mock" ]; then bad="${bad} EMAIL_ADAPTER"; fi
+  if [ "$(envval KYC_ADAPTER mock)" = "mock" ]; then bad="${bad} KYC_ADAPTER"; fi
+  if [ "$app_env" != "demo" ] && [ -n "$bad" ]; then
+    fail "APP_ENV=${app_env} 且${bad} 为 mock：生产环境禁止 Mock 外部适配器。若为内部演示实例，请显式设置 APP_ENV=demo。"
   fi
 }
 

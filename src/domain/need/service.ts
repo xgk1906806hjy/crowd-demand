@@ -195,6 +195,15 @@ export class NeedService {
     });
     if (!actor) return err("用户不存在", DomainError.NOT_FOUND);
 
+    // 先判状态机：终态 / 历史状态没有出边，任何人（含运营）都不可流转 → 409。
+    // 顺序很重要：若先判角色，终态会返回 403，把「状态不允许」误报成「你没权限」。
+    if (!canTransition(need.status, to)) {
+      return err(
+        `不允许从「${NEED_STATUS_LABEL[need.status]}」流转到「${NEED_STATUS_LABEL[to]}」`,
+        DomainError.INVALID_STATE,
+      );
+    }
+
     const isOperator = actor.roles.includes(UserRole.OPERATOR);
     if (!isOperator) {
       if (need.requesterId !== userId) {
@@ -207,13 +216,6 @@ export class NeedService {
           DomainError.FORBIDDEN,
         );
       }
-    }
-
-    if (!canTransition(need.status, to)) {
-      return err(
-        `不允许从「${NEED_STATUS_LABEL[need.status]}」流转到「${NEED_STATUS_LABEL[to]}」`,
-        DomainError.INVALID_STATE,
-      );
     }
 
     const data: { status: NeedStatus; publishedAt?: Date } = { status: to };

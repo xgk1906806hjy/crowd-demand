@@ -260,6 +260,14 @@ describe("NeedService 状态流转（F06 / F34）", () => {
     if (!res.ok) expect(res.code).toBe("INVALID_STATE");
   });
 
+  it("终态对发起者返回 INVALID_STATE 而不是 FORBIDDEN", async () => {
+    // 顺序回归：状态机判断必须先于角色判断，否则「已完成」会被误报成「你没权限」
+    ctx.needs.get(needId())!.status = NeedStatus.COMPLETED;
+    const res = await service.transition("u1", needId(), NeedStatus.CLOSED);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("INVALID_STATE");
+  });
+
   it("历史状态（PLEDGING）不再允许流转", async () => {
     ctx.needs.get(needId())!.status = NeedStatus.PLEDGING;
     const res = await service.transition("op", needId(), NeedStatus.IN_PROGRESS);
