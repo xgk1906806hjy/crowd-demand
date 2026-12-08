@@ -82,6 +82,39 @@ ensure_schema() {
   log "数据库结构初始化完成"
 }
 
+# 增量补丁：按文件名顺序应用 prisma/patches/*.sql，用 _SchemaPatch 表记账，
+# 已应用过的跳过——这样既能补上既有库缺的列/表，又不会重复执行带副作用的语句
+# （例如 clue-sources-all 会把渠道 enabled 全置 true，反复执行会覆盖运营的手工停用）。
+# 空库场景下 init.sql 已含最新结构，此处补丁基本是空操作，但会一并记账。
+apply_patches() {
+  local pg_user pg_db
+  pg_user=$(envval POSTGRES_USER crowd)
+  pg_db=$(envval POSTGRES_DB crowd_demand)
+
+  $COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U "$pg_user" -d "$pg_db" -c \
+    'CREATE TABLE IF NOT EXISTS "_SchemaPatch" ("name" TEXT PRIMARY KEY, "appliedAt" TIMESTAMPTZ NOT NULL DEFAULT now())' \
+    >/dev/null
+
+  local applied
+  applied=$($COMPOSE exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc \
+    'SELECT "name" FROM "_SchemaPatch"' 2>/dev/null | tr -d '\r')
+
+  local n=0 f name
+  for f in prisma/patches/*.sql; do
+    [ -e "$f" ] || continue
+    name=$(basename "$f")
+    if printf '%s\n' "$applied" | grep -Fqx "$name"; then
+      continue
+    fi
+    log "应用补丁 ${name} ..."
+    $COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U "$pg_user" -d "$pg_db" -f - < "$f" >/dev/null
+    $COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U "$pg_user" -d "$pg_db" -c \
+      "INSERT INTO \"_SchemaPatch\" (\"name\") VALUES ('$name') ON CONFLICT DO NOTHING" >/dev/null
+    n=$((n + 1))
+  done
+  log "补丁检查完成（本次应用 ${n} 个）"
+}
+
 case "${1:-up}" in
   up)
     check_prereq
@@ -90,6 +123,7 @@ case "${1:-up}" in
     log "启动数据库与缓存..."
     $COMPOSE up -d postgres redis
     ensure_schema
+    apply_patches
     log "启动应用与网关..."
     $COMPOSE up -d
     log "等待应用健康检查..."
@@ -111,7 +145,7 @@ case "${1:-up}" in
     log "健康检查：curl http://127.0.0.1:${PORT:-80}/api/health"
     ;;
   logs)    $COMPOSE logs -f --tail=100 "${2:-app}" ;;
-  migrate) check_prereq; $COMPOSE up -d postgres; ensure_schema ;;
+  migrate) check_prereq; $COMPOSE up -d postgres; ensure_schema; apply_patches ;;
   restart) $COMPOSE restart app ;;
   down)    $COMPOSE down ;;
   status)  $COMPOSE ps ;;
