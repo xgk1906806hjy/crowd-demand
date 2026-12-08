@@ -28,13 +28,13 @@ describe("合规闸门 assertMockAdapterAllowed", () => {
   it("开发/测试环境放行 Mock 适配器", async () => {
     const { assertMockAdapterAllowed } = await loadEnvModule();
     expect(() => assertMockAdapterAllowed("短信", "development")).not.toThrow();
-    expect(() => assertMockAdapterAllowed("支付", "test")).not.toThrow();
+    expect(() => assertMockAdapterAllowed("邮件", "test")).not.toThrow();
   });
 
   it("生产环境未声明 demo 时抛错", async () => {
     const { assertMockAdapterAllowed } = await loadEnvModule();
     expect(() => assertMockAdapterAllowed("短信", "production")).toThrow(/合规红线/);
-    expect(() => assertMockAdapterAllowed("支付", "production")).toThrow(/合规红线/);
+    expect(() => assertMockAdapterAllowed("邮件", "production")).toThrow(/合规红线/);
   });
 
   it("生产环境显式 APP_ENV=demo 时放行，但必须告警", async () => {
@@ -48,12 +48,5 @@ describe("合规闸门 assertMockAdapterAllowed", () => {
     // 同类适配器不重复刷屏
     assertMockAdapterAllowed("短信", "production");
     expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  it("支付合规校验复用同一闸门", async () => {
-    const { assertProductionPaymentSafe } = await loadEnvModule();
-    // 测试环境（vitest env 未设 PAYMENT_ADAPTER，默认 mock）
-    expect(() => assertProductionPaymentSafe("production")).toThrow(/合规红线/);
-    expect(() => assertProductionPaymentSafe("development")).not.toThrow();
   });
 });

@@ -70,7 +70,7 @@ export function RolePanel({ initialRoles }: { initialRoles: string[] }) {
         </div>
         {message && <p className="mt-3 text-sm text-amber-600">{message}</p>}
         <p className="mt-3 text-xs text-slate-400">
-          角色只影响展示与筛选；投票与领取需求不再限制角色，涉及资金的需求仍需实名。
+          角色只影响展示与筛选；发布需求需实名认证，应征不限制角色。
         </p>
       </section>
       <SecuritySettings />

@@ -4,7 +4,7 @@ import { getSession } from "@/lib/auth";
 import { NeedService } from "@/domain/need/service";
 import { StatusBadge } from "@/components/need/status-badge";
 import type { NeedStatus } from "@prisma/client";
-import { displayMoney, displayDate } from "@/lib/display";
+import { displayDate } from "@/lib/display";
 
 export const dynamic = "force-dynamic";
 
@@ -13,13 +13,8 @@ interface MineItem {
   title: string;
   status: NeedStatus;
   statusLabel: string;
-  mode?: "CROWDFUND" | "BOUNTY" | "OPEN";
-  modeLabel?: string;
-  bountyAmount?: string;
-  voteCount: number;
-  voteThreshold: number;
-  targetAmount: string;
-  pledgedAmount: string;
+  budgetNote: string | null;
+  proposalCount: number;
   publishedAt: string | null;
   createdAt: string;
 }
@@ -71,26 +66,20 @@ export default async function MyNeedsPage() {
             href={`/needs/${item.id}`}
             className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 hover:border-slate-400"
           >
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <StatusBadge status={item.status} />
-                {item.modeLabel && (
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
-                    {item.modeLabel}
-                  </span>
-                )}
-                <span className="text-xs text-slate-400">{displayDate(item.publishedAt ?? item.createdAt)}</span>
+                <span className="text-xs text-slate-400">
+                  {displayDate(item.publishedAt ?? item.createdAt)}
+                </span>
               </div>
               <div className="mt-1 font-medium">{item.title}</div>
               <div className="mt-1 text-xs text-slate-500">
-                {item.mode === "BOUNTY"
-                  ? `悬赏 ${displayMoney(item.bountyAmount ?? "0")} · 已全额托管`
-                  : item.mode === "OPEN"
-                    ? "无偿求助 · 开发者自愿接单"
-                    : `${item.voteCount}/${item.voteThreshold} 票 · 已承诺 ${displayMoney(item.pledgedAmount)} / ${displayMoney(item.targetAmount)}`}
+                收到 {item.proposalCount} 份应征
+                {item.budgetNote ? ` · ${item.budgetNote.slice(0, 40)}` : ""}
               </div>
             </div>
-            <span className="text-sm text-slate-400">→</span>
+            <span className="shrink-0 text-sm text-slate-400">→</span>
           </Link>
         ))}
       </div>

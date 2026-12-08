@@ -34,16 +34,13 @@ services:
       REDIS_URL: redis://redis:6379
       AUTH_SECRET: ${AUTH_SECRET:?AUTH_SECRET is required}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost}
-      # production（默认，最严格）| demo（仅内部演示，允许 Mock 支付，禁止真实资金）
+      # production（默认，最严格）| demo（仅内部演示，允许 Mock 适配器，禁止对外正式服务）
       APP_ENV: ${APP_ENV:-production}
       # 会话 Cookie Secure 策略：auto=按 X-Forwarded-Proto 自动（https 才加 Secure）
       # 明文 HTTP 演示站必须保持 auto 或 false，否则浏览器丢弃 Cookie 导致登录不上
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-auto}
-      # F22 反刷票：新账号投票冷却期（秒），默认 600；演示/验收实例可调小，0 关闭该闸门
-      VOTE_MIN_ACCOUNT_AGE_SEC: ${VOTE_MIN_ACCOUNT_AGE_SEC:-600}
       SMS_ADAPTER: ${SMS_ADAPTER:-mock}
       KYC_ADAPTER: ${KYC_ADAPTER:-mock}
-      PAYMENT_ADAPTER: ${PAYMENT_ADAPTER:-mock}
       EMAIL_ADAPTER: ${EMAIL_ADAPTER:-mock}
       # 真实邮件（EMAIL_ADAPTER=smtp 时必填）
       SMTP_HOST: ${SMTP_HOST:-}
@@ -65,8 +62,6 @@ services:
       TENCENT_SMS_SIGN_NAME: ${TENCENT_SMS_SIGN_NAME:-}
       TENCENT_SMS_TEMPLATE_ID: ${TENCENT_SMS_TEMPLATE_ID:-}
       TENCENT_SMS_REGION: ${TENCENT_SMS_REGION:-ap-guangzhou}
-      MAX_PLEDGE_AMOUNT_CENTS: ${MAX_PLEDGE_AMOUNT_CENTS:-5000000}
-      MAX_USER_PLEDGE_CENTS: ${MAX_USER_PLEDGE_CENTS:-20000000}
       CRON_SECRET: ${CRON_SECRET:?CRON_SECRET is required}
       # F29 需求采集：来源（csdn/weixin/juejin/douyin/kuaishou/websearch/hn/v2ex/reddit，逗号分隔）、
       # 采集间隔（分钟，v0.8 默认 10）、小时聚合间隔（分钟，默认 60）、单来源超时（毫秒）

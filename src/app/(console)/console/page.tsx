@@ -2,14 +2,12 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/auth";
 import { prisma } from "@/infrastructure/prisma/client";
 import { NeedService } from "@/domain/need/service";
-import { PledgeService } from "@/domain/pledge/service";
 import { ProposalService } from "@/domain/proposal/service";
 import { BuilderService } from "@/domain/builder/service";
 import type { BuilderProfileData } from "@/components/console/builder-panel";
 import {
   ConsoleDashboard,
   type ConsoleNeed,
-  type ConsolePledge,
   type ConsoleProposal,
   type ConsoleUser,
 } from "@/components/console/console-dashboard";
@@ -34,19 +32,16 @@ export default async function ConsolePage() {
   if (!user) redirect("/login");
 
   let needs: ConsoleNeed[] = [];
-  let pledges: ConsolePledge[] = [];
   let proposals: ConsoleProposal[] = [];
   let builderProfile: BuilderProfileData | null = null;
   let dbError = false;
   try {
-    const [needRes, pledgeRes, proposalRes, builderRes] = await Promise.all([
+    const [needRes, proposalRes, builderRes] = await Promise.all([
       new NeedService().listMine(session.userId),
-      new PledgeService().listMine(session.userId),
       new ProposalService().listMine(session.userId),
       new BuilderService().getMine(session.userId),
     ]);
     if (needRes.ok) needs = needRes.value.items as unknown as ConsoleNeed[];
-    if (pledgeRes.ok) pledges = pledgeRes.value.items as unknown as ConsolePledge[];
     if (proposalRes.ok) proposals = proposalRes.value.items as unknown as ConsoleProposal[];
     if (builderRes.ok) builderProfile = builderRes.value;
   } catch {
@@ -63,7 +58,6 @@ export default async function ConsolePage() {
         <ConsoleDashboard
           user={user as ConsoleUser}
           needs={needs}
-          pledges={pledges}
           proposals={proposals}
           builderProfile={builderProfile}
           dbError={dbError}

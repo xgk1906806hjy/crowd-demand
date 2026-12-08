@@ -1,26 +1,18 @@
-import {
-  KycStatus,
-  NeedMode,
-  NeedStatus,
-  UserRole,
-  type Prisma,
-} from "@prisma/client";
+import { KycStatus, NeedStatus, type Prisma } from "@prisma/client";
 import { prisma } from "@/infrastructure/prisma/client";
 import { ok, err, DomainError, type Result } from "@/domain/shared/result";
 import {
-  NEED_MODE_LABEL,
   NEED_STATUS_LABEL,
+  isOpenForProposals,
   isPubliclyVisible,
-  isVotable,
 } from "@/domain/need/state-machine";
 
-/** 榜单排序口径（F08）。 */
-export const NEED_SORTS = ["hot", "pledge", "latest", "deadline"] as const;
+/** 榜单排序口径（F08 / F34）：按应征热度、发布时间、截止时间。 */
+export const NEED_SORTS = ["hot", "latest", "deadline"] as const;
 export type NeedSort = (typeof NEED_SORTS)[number];
 
 export const SORT_LABEL: Readonly<Record<NeedSort, string>> = {
-  hot: "热度榜",
-  pledge: "承诺榜",
+  hot: "应征最多",
   latest: "最新发布",
   deadline: "即将截止",
 };
@@ -32,24 +24,14 @@ export function normalizeSort(raw: string | null | undefined): NeedSort {
 /** 排序规则集中定义，禁止在页面里拼 orderBy。 */
 export function buildNeedOrderBy(sort: NeedSort): Prisma.NeedOrderByWithRelationInput[] {
   switch (sort) {
-    case "pledge":
-      return [{ pledgedAmount: "desc" }, { voteCount: "desc" }, { id: "asc" }];
     case "latest":
       return [{ publishedAt: "desc" }, { id: "asc" }];
     case "deadline":
-      return [{ deadline: "asc" }, { voteCount: "desc" }, { id: "asc" }];
+      return [{ deadline: "asc" }, { publishedAt: "desc" }, { id: "asc" }];
     case "hot":
     default:
-      return [{ voteCount: "desc" }, { publishedAt: "desc" }, { id: "asc" }];
+      return [{ proposals: { _count: "desc" } }, { publishedAt: "desc" }, { id: "asc" }];
   }
-}
-
-/** 承诺进度百分比（仅展示用，保留 1 位小数）。 */
-export function computeProgress(pledged: bigint, target: bigint): number {
-  if (target <= 0n) return 0;
-  const ratio = (Number(pledged) / Number(target)) * 100;
-  if (!Number.isFinite(ratio)) return 0;
-  return Math.min(999.9, Math.round(ratio * 10) / 10);
 }
 
 export interface NeedListQuery {
@@ -66,28 +48,22 @@ export interface NeedListItemView {
   summary: string;
   status: NeedStatus;
   statusLabel: string;
-  /** 需求模式（F28）：CROWDFUND 众筹 / BOUNTY 悬赏 / OPEN 无偿认领 */
-  mode: NeedMode;
-  modeLabel: string;
-  /** 悬赏金额（分），非悬赏模式为 "0" */
-  bountyAmount: string;
-  voteCount: number;
-  voteThreshold: number;
-  targetAmount: string;
-  pledgedAmount: string;
-  progress: number;
+  /** 备注（预算 / 报酬说明），无则为 null */
+  budgetNote: string | null;
+  /** 已收到的应征方案数 */
+  proposalCount: number;
   deadline: string | null;
   publishedAt: string | null;
   requesterName: string;
 }
 
 export interface NeedDetailView extends NeedListItemView {
-  /** 方案征集截止时间（悬赏 / 认领模式） */
-  bountyDeadline: string | null;
   description: string;
   targetAudience: string | null;
   expectedForm: string | null;
   attachments: string[];
+  /** 承诺勾选时间，用于详情页展示「已确认平台免责承诺」 */
+  commitmentAcceptedAt: string | null;
   createdAt: string;
   requesterId: string;
   statusLogs: Array<{
@@ -101,9 +77,8 @@ export interface NeedDetailView extends NeedListItemView {
     loggedIn: boolean;
     isRequester: boolean;
     kycVerified: boolean;
-    isBuilder: boolean;
-    hasVoted: boolean;
-    canVote: boolean;
+    hasProposed: boolean;
+    canPropose: boolean;
   };
 }
 
@@ -117,15 +92,11 @@ function toListItem(n: {
   title: string;
   description: string;
   status: NeedStatus;
-  mode: NeedMode;
-  bountyAmount: bigint;
-  voteCount: number;
-  voteThreshold: number;
-  targetAmount: bigint;
-  pledgedAmount: bigint;
+  budgetNote: string | null;
   deadline: Date | null;
   publishedAt: Date | null;
   requester: { nickname: string | null };
+  _count: { proposals: number };
 }): NeedListItemView {
   return {
     id: n.id,
@@ -133,14 +104,8 @@ function toListItem(n: {
     summary: toSummary(n.description),
     status: n.status,
     statusLabel: NEED_STATUS_LABEL[n.status],
-    mode: n.mode,
-    modeLabel: NEED_MODE_LABEL[n.mode],
-    bountyAmount: n.bountyAmount.toString(),
-    voteCount: n.voteCount,
-    voteThreshold: n.voteThreshold,
-    targetAmount: n.targetAmount.toString(),
-    pledgedAmount: n.pledgedAmount.toString(),
-    progress: computeProgress(n.pledgedAmount, n.targetAmount),
+    budgetNote: n.budgetNote,
+    proposalCount: n._count.proposals,
     deadline: n.deadline?.toISOString() ?? null,
     publishedAt: n.publishedAt?.toISOString() ?? null,
     // 昵称脱敏由 F01 未设置昵称时回退，不暴露手机号
@@ -191,16 +156,11 @@ export class NeedQueryService {
           title: true,
           description: true,
           status: true,
-          voteCount: true,
-          voteThreshold: true,
-          mode: true,
-          bountyAmount: true,
-          bountyDeadline: true,
-          targetAmount: true,
-          pledgedAmount: true,
+          budgetNote: true,
           deadline: true,
           publishedAt: true,
           requester: { select: { nickname: true } },
+          _count: { select: { proposals: true } },
         },
       }),
       this.db.need.count({ where }),
@@ -227,18 +187,14 @@ export class NeedQueryService {
         expectedForm: true,
         attachments: true,
         status: true,
-        voteCount: true,
-        voteThreshold: true,
-        mode: true,
-        bountyAmount: true,
-        bountyDeadline: true,
-        targetAmount: true,
-        pledgedAmount: true,
+        budgetNote: true,
+        commitmentAcceptedAt: true,
         deadline: true,
         publishedAt: true,
         createdAt: true,
         requesterId: true,
         requester: { select: { nickname: true } },
+        _count: { select: { proposals: true } },
         statusLogs: {
           orderBy: { createdAt: "desc" },
           take: 20,
@@ -255,32 +211,30 @@ export class NeedQueryService {
     }
 
     let kycVerified = false;
-    let hasVoted = false;
-    let isBuilder = false;
+    let hasProposed = false;
     if (viewerId) {
-      const [user, vote] = await Promise.all([
+      const [user, proposal] = await Promise.all([
         this.db.user.findUnique({
           where: { id: viewerId },
-          select: { kycStatus: true, roles: true },
+          select: { kycStatus: true },
         }),
-        this.db.vote.findUnique({
-          where: { needId_userId: { needId, userId: viewerId } },
+        this.db.proposal.findUnique({
+          where: { needId_builderId: { needId, builderId: viewerId } },
           select: { id: true },
         }),
       ]);
       kycVerified = user?.kycStatus === KycStatus.VERIFIED;
-      isBuilder = user?.roles.includes(UserRole.BUILDER) ?? false;
-      hasVoted = vote !== null;
+      hasProposed = proposal !== null;
     }
 
     const base = toListItem(need);
     return ok({
       ...base,
-      bountyDeadline: need.bountyDeadline?.toISOString() ?? null,
       description: need.description,
       targetAudience: need.targetAudience,
       expectedForm: need.expectedForm,
       attachments: need.attachments,
+      commitmentAcceptedAt: need.commitmentAcceptedAt?.toISOString() ?? null,
       createdAt: need.createdAt.toISOString(),
       requesterId: need.requesterId,
       statusLogs: need.statusLogs.map((l) => ({
@@ -294,9 +248,9 @@ export class NeedQueryService {
         loggedIn: viewerId != null,
         isRequester,
         kycVerified,
-        isBuilder,
-        hasVoted,
-        canVote: viewerId != null && kycVerified && !hasVoted && isVotable(need.status),
+        hasProposed,
+        canPropose:
+          viewerId != null && !isRequester && !hasProposed && isOpenForProposals(need.status),
       },
     });
   }

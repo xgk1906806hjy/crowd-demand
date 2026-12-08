@@ -2,33 +2,44 @@ import { prisma } from "@/infrastructure/prisma/client";
 
 export interface ReputationView {
   score: number;
+  /** 被需求方选定的应征数（v0.9 口径：不再有项目与放款，以「被选定」为履约信号） */
   completedProjects: number;
+  /** 提交过的应征总数 */
   totalProjects: number;
+  /** 历史字段：无退款概念，恒为 0 */
   refundedProjects: number;
-  refundRate: number; // 0–1
+  /** 历史字段：恒为 0 */
+  refundRate: number;
 }
 
 const BASE_SCORE = 60;
-const COMPLETED_BONUS = 8;
-const REFUND_PENALTY = 10;
+const SELECTED_BONUS = 8;
 
-/** 基础版信誉分：以开发者身份的项目履约为准。 */
+/**
+ * 基础版信誉分（v0.9）：以「应征被选中」为正向信号。
+ *
+ * 平台不参与交易，无法核实真实交付结果，因此只把「被需求方选定」作为
+ * 轻量信用参考，不构成对交付能力的担保。
+ */
 export class ReputationService {
   constructor(private readonly db: typeof prisma = prisma) {}
 
   async compute(userId: string): Promise<ReputationView> {
-    const builderFilter = { proposal: { builderId: userId } };
-    const [totalProjects, completedProjects, refundedProjects] = await Promise.all([
-      this.db.project.count({ where: builderFilter }),
-      this.db.project.count({ where: { ...builderFilter, status: "COMPLETED" } }),
-      this.db.project.count({ where: { ...builderFilter, status: "REFUNDED" } }),
+    const [totalProjects, completedProjects] = await Promise.all([
+      this.db.proposal.count({ where: { builderId: userId } }),
+      this.db.proposal.count({ where: { builderId: userId, status: "SELECTED" } }),
     ]);
 
-    const refundRate = totalProjects === 0 ? 0 : refundedProjects / totalProjects;
-    const raw = BASE_SCORE + completedProjects * COMPLETED_BONUS - refundedProjects * REFUND_PENALTY;
+    const raw = BASE_SCORE + completedProjects * SELECTED_BONUS;
     const score = Math.max(0, Math.min(100, raw));
 
-    return { score, completedProjects, totalProjects, refundedProjects, refundRate };
+    return {
+      score,
+      completedProjects,
+      totalProjects,
+      refundedProjects: 0,
+      refundRate: 0,
+    };
   }
 
   /** 计算并写回 User.reputationScore。 */

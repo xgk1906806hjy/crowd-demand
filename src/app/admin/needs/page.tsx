@@ -2,7 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/infrastructure/prisma/client";
 import { AdminTransition } from "@/components/admin/admin-transition";
 import { StatusBadge } from "@/components/need/status-badge";
-import { displayMoney, displayDate } from "@/lib/display";
+import { displayDate } from "@/lib/display";
 
 export const dynamic = "force-dynamic";
 
@@ -10,11 +10,10 @@ interface Row {
   id: string;
   title: string;
   status: Parameters<typeof StatusBadge>[0]["status"];
-  voteCount: number;
-  pledgedAmount: bigint;
-  targetAmount: bigint;
+  budgetNote: string | null;
   updatedAt: Date;
   requester: { nickname: string | null };
+  _count: { proposals: number };
 }
 
 export default async function AdminNeedsPage() {
@@ -28,11 +27,10 @@ export default async function AdminNeedsPage() {
         id: true,
         title: true,
         status: true,
-        voteCount: true,
-        pledgedAmount: true,
-        targetAmount: true,
+        budgetNote: true,
         updatedAt: true,
         requester: { select: { nickname: true } },
+        _count: { select: { proposals: true } },
       },
     });
   } catch {
@@ -55,7 +53,7 @@ export default async function AdminNeedsPage() {
       <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
         {rows.map((r) => (
           <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <StatusBadge status={r.status} />
                 <Link href={`/needs/${r.id}`} className="font-medium hover:underline">
@@ -63,8 +61,8 @@ export default async function AdminNeedsPage() {
                 </Link>
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                {r.requester.nickname ?? "匿名用户"} · {r.voteCount} 票 · 承诺{" "}
-                {displayMoney(r.pledgedAmount)} / {displayMoney(r.targetAmount)} ·{" "}
+                {r.requester.nickname ?? "匿名用户"} · {r._count.proposals} 份应征
+                {r.budgetNote ? ` · ${r.budgetNote.slice(0, 30)}` : ""} ·{" "}
                 {displayDate(r.updatedAt.toISOString())}
               </div>
             </div>

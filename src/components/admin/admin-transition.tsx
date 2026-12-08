@@ -3,28 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-const STATUSES = [
-  "DRAFT",
-  "COLLECTING",
-  "PLEDGING",
-  "BIDDING",
-  "IN_PROGRESS",
-  "ACCEPTING",
-  "COMPLETED",
-  "FAILED",
-  "REFUNDED",
-] as const;
+const STATUSES = ["DRAFT", "COLLECTING", "IN_PROGRESS", "COMPLETED", "CLOSED"] as const;
 
 const LABELS: Record<string, string> = {
   DRAFT: "草稿",
   COLLECTING: "征集中",
-  PLEDGING: "承诺中",
-  BIDDING: "竞标中",
-  IN_PROGRESS: "开发中",
-  ACCEPTING: "验收中",
+  IN_PROGRESS: "对接中",
   COMPLETED: "已完成",
-  FAILED: "已流拍",
-  REFUNDED: "已退款",
+  CLOSED: "已关闭",
 };
 
 /** 运营强制流转（F18）：仅状态机允许的流转会成功。 */

@@ -140,7 +140,7 @@ export class BuilderService {
     const ids = [...new Set(userIds.filter(Boolean))];
     if (ids.length === 0) return {};
 
-    const [profiles, completed] = await Promise.all([
+    const [profiles, selected] = await Promise.all([
       this.db.builderProfile.findMany({
         where: { userId: { in: ids } },
         select: {
@@ -151,25 +151,17 @@ export class BuilderService {
           user: { select: { nickname: true } },
         },
       }),
-      this.db.project.groupBy({
-        by: ["proposalId"],
-        where: { status: "COMPLETED" },
+      this.db.proposal.groupBy({
+        by: ["builderId"],
+        where: { builderId: { in: ids }, status: "SELECTED" },
         _count: { _all: true },
       }),
     ]);
 
-    // 完成项目数按开发者聚合（project → proposal.builderId）
-    const proposals = await this.db.proposal.findMany({
-      where: { builderId: { in: ids } },
-      select: { id: true, builderId: true },
-    });
-    const builderByProposal = new Map(proposals.map((p) => [p.id, p.builderId]));
-    const completedByBuilder = new Map<string, number>();
-    for (const row of completed) {
-      const builderId = builderByProposal.get(row.proposalId);
-      if (!builderId) continue;
-      completedByBuilder.set(builderId, (completedByBuilder.get(builderId) ?? 0) + row._count._all);
-    }
+    // v0.9：平台不再有项目与放款，以「应征被需求方选定」作为履约参考
+    const selectedByBuilder = new Map(
+      selected.map((row) => [row.builderId, row._count._all]),
+    );
 
     const out: Record<string, PublicBuilderCard> = {};
     for (const p of profiles) {
@@ -179,7 +171,7 @@ export class BuilderService {
         headline: p.headline,
         skills: p.skills,
         verified: p.verifiedStatus === "VERIFIED",
-        completedProjects: completedByBuilder.get(p.userId) ?? 0,
+        completedProjects: selectedByBuilder.get(p.userId) ?? 0,
       };
     }
     return out;

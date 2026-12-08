@@ -93,7 +93,7 @@ export default async function TrendingPage() {
 
       <p className="mt-8 text-sm text-slate-500">
         看到你也有的痛点？<Link href="/console" className="text-slate-900 underline">去控制台发布成正式需求</Link>
-        ，让它进入投票与承诺流程。
+        ，让更多需要它的人看到。
       </p>
     </main>
   );

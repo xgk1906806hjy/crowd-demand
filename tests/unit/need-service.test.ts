@@ -10,7 +10,6 @@ type MemNeed = Record<string, unknown> & { id: string; status: NeedStatus };
 function makeDb() {
   const users = new Map<string, MemUser>();
   const needs = new Map<string, MemNeed>();
-  const escrows = new Map<string, { status: string }>();
   const logs: Array<Record<string, unknown>> = [];
   let nid = 0;
 
@@ -29,8 +28,6 @@ function makeDb() {
       create: async ({ data }: { data: Record<string, unknown> }) => {
         const n: MemNeed = {
           id: `n${++nid}`,
-          voteCount: 0,
-          pledgedAmount: 0n,
           createdAt: new Date(),
           updatedAt: new Date(),
           ...data,
@@ -43,25 +40,24 @@ function makeDb() {
         const n = needs.get(where.id);
         return n ? { ...n } : null;
       },
-      update: async ({
+      update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+        const n = needs.get(where.id);
+        if (!n) throw new Error("need not found");
+        Object.assign(n, data);
+        return n;
+      },
+      updateMany: async ({
         where,
         data,
       }: {
-        where: { id: string };
+        where: { id: string; status?: NeedStatus };
         data: Record<string, unknown>;
       }) => {
         const n = needs.get(where.id);
-        if (!n) throw new Error("need not found");
-        for (const [k, v] of Object.entries(data)) {
-          if (v && typeof v === "object" && "increment" in (v as object)) {
-            n[k] = (n[k] as number) + (v as { increment: number }).increment;
-          } else if (v && typeof v === "object" && "decrement" in (v as object)) {
-            n[k] = (n[k] as number) - (v as { decrement: number }).decrement;
-          } else {
-            n[k] = v;
-          }
-        }
-        return n;
+        if (!n) return { count: 0 };
+        if (where.status && n.status !== where.status) return { count: 0 };
+        Object.assign(n, data);
+        return { count: 1 };
       },
       findMany: async () => [...needs.values()],
       count: async () => needs.size,
@@ -73,31 +69,25 @@ function makeDb() {
         return l;
       },
     },
-    bountyEscrow: {
-      findUnique: async ({ where }: { where: { needId: string } }) => {
-        const e = escrows.get(where.needId);
-        return e ? { needId: where.needId, ...e } : null;
-      },
-    },
     $transaction: async (arg: unknown) =>
       typeof arg === "function"
         ? (arg as (tx: unknown) => Promise<unknown>)(db)
         : Promise.all(arg as Promise<unknown>[]),
   };
 
-  return { db, users, needs, escrows, logs };
+  return { db, users, needs, logs };
 }
 
 const validInput = {
   title: "自动整理会议通知为日程",
   description:
     "团队每天在微信群里收到十几条会议通知，需要手动逐条复制到日历，经常漏掉或记错时间，希望有工具能自动识别并生成日程。",
-  targetAmount: 500_000n,
+  budgetNote: "预算 3000 元左右，可谈",
   deadline: new Date(Date.now() + 7 * 24 * 3600 * 1000),
-  voteThreshold: 100,
+  commitmentAccepted: true,
 };
 
-describe("NeedService 需求发布（F04）", () => {
+describe("NeedService 需求发布（F04 / F34）", () => {
   let ctx: ReturnType<typeof makeDb>;
   let service: NeedService;
 
@@ -117,20 +107,75 @@ describe("NeedService 需求发布（F04）", () => {
   });
 
   it("标题过短被拒绝", async () => {
-    const res = await service.create("u1", { ...validInput, title: "太短" });
+    const res = await service.create("u1", { ...validInput, title: "做个工具" });
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toContain("标题");
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
   });
 
-  it("痛点描述过短被拒绝", async () => {
-    const res = await service.create("u1", { ...validInput, description: "想要个工具" });
+  it("描述少于下限被拒绝", async () => {
+    const res = await service.create("u1", { ...validInput, description: "太短了" });
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toContain("痛点描述");
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
   });
 
-  it("目标金额低于下限被拒绝", async () => {
-    const res = await service.create("u1", { ...validInput, targetAmount: NEED_LIMITS.amountMin - 1n });
+  it("发布未勾选免责承诺被拒绝", async () => {
+    const res = await service.create("u1", { ...validInput, commitmentAccepted: false });
     expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.code).toBe("VALIDATION");
+      expect(res.error).toContain("承诺");
+    }
+    expect(ctx.needs.size).toBe(0);
+  });
+
+  it("草稿允许暂不勾选承诺", async () => {
+    const res = await service.create(
+      "u1",
+      { ...validInput, commitmentAccepted: false },
+      { publish: false },
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.status).toBe(NeedStatus.DRAFT);
+      expect(res.value.publishedAt).toBeNull();
+    }
+  });
+
+  it("正常发布进入征集中，并写入承诺留痕与初始日志", async () => {
+    const res = await service.create("u1", validInput);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.value.status).toBe(NeedStatus.COLLECTING);
+    expect(res.value.publishedAt).not.toBeNull();
+
+    const need = ctx.needs.get(res.value.id)!;
+    expect(need.budgetNote).toBe("预算 3000 元左右，可谈");
+    expect(need.commitmentAcceptedAt).toBeInstanceOf(Date);
+    expect(need.commitmentVersion).toBeTruthy();
+    expect(need.publishedAt).toBeInstanceOf(Date);
+
+    expect(ctx.logs).toHaveLength(1);
+    expect(ctx.logs[0]!.toStatus).toBe(NeedStatus.COLLECTING);
+    expect(ctx.logs[0]!.reason).toBe("发布需求");
+  });
+
+  it("发布后自动授予需求发起者角色（幂等）", async () => {
+    await service.create("u1", validInput);
+    expect(ctx.users.get("u1")!.roles).toContain(UserRole.REQUESTER);
+
+    await service.create("u1", { ...validInput, title: "第二个需求标题在这里" });
+    const roles = ctx.users.get("u1")!.roles;
+    expect(roles.filter((r) => r === UserRole.REQUESTER)).toHaveLength(1);
+  });
+
+  it("备注超过上限被拒绝", async () => {
+    const res = await service.create("u1", {
+      ...validInput,
+      budgetNote: "备".repeat(NEED_LIMITS.budgetNoteMax + 1),
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
   });
 
   it("截止时间早于当前被拒绝", async () => {
@@ -139,122 +184,86 @@ describe("NeedService 需求发布（F04）", () => {
       deadline: new Date(Date.now() - 1000),
     });
     expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
   });
 
-  it("发布成功：进入征集期、写状态日志、自动授予发起者角色", async () => {
-    const res = await service.create("u1", validInput);
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-
-    expect(res.value.status).toBe(NeedStatus.COLLECTING);
-    expect(res.value.publishedAt).not.toBeNull();
-    expect(ctx.logs).toHaveLength(1);
-    expect(ctx.logs[0]?.toStatus).toBe(NeedStatus.COLLECTING);
-    expect(ctx.users.get("u1")?.roles).toContain(UserRole.REQUESTER);
-  });
-
-  it("保存草稿不进入征集期", async () => {
-    const res = await service.create("u1", validInput, { publish: false });
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect(res.value.status).toBe(NeedStatus.DRAFT);
-    expect(res.value.publishedAt).toBeNull();
+  it("附件超过 9 个被拒绝", async () => {
+    const res = await service.create("u1", {
+      ...validInput,
+      attachments: Array.from({ length: 10 }, (_, i) => `/uploads/a${i}.png`),
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
   });
 });
 
-describe("NeedService 状态流转（F06）", () => {
+describe("NeedService 状态流转（F06 / F34）", () => {
   let ctx: ReturnType<typeof makeDb>;
   let service: NeedService;
-  let needId: string;
 
   beforeEach(async () => {
     ctx = makeDb();
     service = new NeedService(ctx.db as never);
     ctx.users.set("u1", { id: "u1", roles: [UserRole.REQUESTER], kycStatus: KycStatus.VERIFIED });
-    ctx.users.set("u3", { id: "u3", roles: [UserRole.BACKER], kycStatus: KycStatus.VERIFIED });
+    ctx.users.set("u2", { id: "u2", roles: [UserRole.REQUESTER], kycStatus: KycStatus.VERIFIED });
     ctx.users.set("op", { id: "op", roles: [UserRole.OPERATOR], kycStatus: KycStatus.VERIFIED });
-    const created = await service.create("u1", validInput, { publish: false });
-    if (!created.ok) throw new Error("seed failed");
-    needId = created.value.id;
+    const created = await service.create("u1", validInput);
+    if (!created.ok) throw new Error("seed need failed");
+    ctx.needs.set(created.value.id, {
+      ...ctx.needs.get(created.value.id)!,
+      requesterId: "u1",
+    });
   });
 
-  it("发起者可以发布自己的草稿", async () => {
-    const res = await service.transition("u1", needId, NeedStatus.COLLECTING, "发布");
+  const needId = () => [...ctx.needs.keys()][0]!;
+
+  it("发起者可关闭征集中需求", async () => {
+    const res = await service.transition("u1", needId(), NeedStatus.CLOSED, "不做了");
     expect(res.ok).toBe(true);
-    expect(ctx.needs.get(needId)?.status).toBe(NeedStatus.COLLECTING);
+    if (res.ok) expect(res.value.status).toBe(NeedStatus.CLOSED);
   });
 
-  it("发起者不能跳级到竞标中", async () => {
-    const res = await service.transition("u1", needId, NeedStatus.BIDDING);
+  it("发起者不能直接把自己的需求改成对接中（必须通过选定应征）", async () => {
+    const res = await service.transition("u1", needId(), NeedStatus.IN_PROGRESS);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe("FORBIDDEN");
   });
 
-  it("非发起者不能操作", async () => {
-    const res = await service.transition("u3", needId, NeedStatus.COLLECTING);
+  it("发起者不能操作他人需求", async () => {
+    const res = await service.transition("u2", needId(), NeedStatus.CLOSED);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe("FORBIDDEN");
+  });
+
+  it("发起者可在对接中标记完成", async () => {
+    ctx.needs.get(needId())!.status = NeedStatus.IN_PROGRESS;
+    const res = await service.transition("u1", needId(), NeedStatus.COMPLETED, "已完成");
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.value.status).toBe(NeedStatus.COMPLETED);
   });
 
   it("运营方可执行合法流转", async () => {
-    await service.transition("u1", needId, NeedStatus.COLLECTING);
-    const res = await service.transition("op", needId, NeedStatus.PLEDGING, "票数达标");
+    const res = await service.transition("op", needId(), NeedStatus.IN_PROGRESS);
     expect(res.ok).toBe(true);
-    expect(ctx.needs.get(needId)?.status).toBe(NeedStatus.PLEDGING);
   });
 
-  it("运营方也不能执行非法流转", async () => {
-    const res = await service.transition("op", needId, NeedStatus.COMPLETED);
+  it("非法流转被拒绝（征集中 → 已完成）", async () => {
+    const res = await service.transition("op", needId(), NeedStatus.COMPLETED);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe("INVALID_STATE");
   });
 
-  it("每次流转都记录 from/to 与原因", async () => {
-    await service.transition("u1", needId, NeedStatus.COLLECTING, "发布");
-    const last = ctx.logs[ctx.logs.length - 1];
-    expect(last?.fromStatus).toBe(NeedStatus.DRAFT);
-    expect(last?.toStatus).toBe(NeedStatus.COLLECTING);
-    expect(last?.reason).toBe("发布");
-  });
-});
-
-describe("NeedService 悬赏草稿发布（F28）", () => {
-  let ctx: ReturnType<typeof makeDb>;
-  let service: NeedService;
-  let bountyId: string;
-
-  beforeEach(async () => {
-    ctx = makeDb();
-    service = new NeedService(ctx.db as never);
-    ctx.users.set("u1", { id: "u1", roles: [UserRole.REQUESTER], kycStatus: KycStatus.VERIFIED });
-    const created = await service.create(
-      "u1",
-      { ...validInput, mode: "BOUNTY", bountyAmount: 200_000n },
-      { publish: false },
-    );
-    if (!created.ok) throw new Error("seed failed");
-    bountyId = created.value.id;
-  });
-
-  it("悬赏草稿未托管时不能公开征集", async () => {
-    const res = await service.transition("u1", bountyId, NeedStatus.BIDDING, "发布");
+  it("终态不可再流转", async () => {
+    ctx.needs.get(needId())!.status = NeedStatus.COMPLETED;
+    const res = await service.transition("op", needId(), NeedStatus.CLOSED);
     expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.code).toBe("INVALID_STATE");
-      expect(res.error).toContain("托管");
-    }
+    if (!res.ok) expect(res.code).toBe("INVALID_STATE");
   });
 
-  it("托管完成后可以公开征集", async () => {
-    ctx.escrows.set(bountyId, { status: "HELD" });
-    const res = await service.transition("u1", bountyId, NeedStatus.BIDDING, "发布");
-    expect(res.ok).toBe(true);
-    expect(ctx.needs.get(bountyId)?.status).toBe(NeedStatus.BIDDING);
-  });
-
-  it("悬赏草稿不能进入众筹承诺期", async () => {
-    ctx.escrows.set(bountyId, { status: "HELD" });
-    const res = await service.transition("u1", bountyId, NeedStatus.COLLECTING, "发布");
+  it("历史状态（PLEDGING）不再允许流转", async () => {
+    ctx.needs.get(needId())!.status = NeedStatus.PLEDGING;
+    const res = await service.transition("op", needId(), NeedStatus.IN_PROGRESS);
     expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("INVALID_STATE");
   });
 });

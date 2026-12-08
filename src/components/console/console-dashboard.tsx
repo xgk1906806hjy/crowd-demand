@@ -1,13 +1,12 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import type { NeedStatus } from "@prisma/client";
 import { StatusBadge } from "@/components/need/status-badge";
-import { displayDate, displayMoney } from "@/lib/display";
+import { displayDate } from "@/lib/display";
 import { KycPanel } from "@/components/console/kyc-panel";
 import { RolePanel, ROLE_TEXT } from "@/components/console/role-panel";
-import { WithdrawPledgeButton } from "@/components/console/withdraw-pledge-button";
 import { BuilderPanel, type BuilderProfileData } from "@/components/console/builder-panel";
 import { NewNeedForm } from "@/components/need/new-need-form";
 
@@ -25,30 +24,16 @@ export interface ConsoleNeed {
   title: string;
   status: NeedStatus;
   statusLabel: string;
-  mode?: "CROWDFUND" | "BOUNTY" | "OPEN";
-  modeLabel?: string;
-  bountyAmount?: string;
-  voteCount: number;
-  voteThreshold: number;
-  targetAmount: string;
-  pledgedAmount: string;
+  budgetNote: string | null;
+  proposalCount: number;
   publishedAt: string | null;
   createdAt: string;
 }
 
-export interface ConsolePledge {
-  id: string;
-  amount: string;
-  status: string;
-  createdAt: string;
-  needId: string;
-  needTitle: string;
-}
-
 export interface ConsoleProposal {
   id: string;
-  quote: string;
-  durationDays: number;
+  quote: string | null;
+  durationDays: number | null;
   status: string;
   createdAt: string;
   needId: string;
@@ -62,29 +47,14 @@ const KYC_TEXT: Record<ConsoleUser["kycStatus"], string> = {
   REJECTED: "未通过",
 };
 
-const PLEDGE_TEXT: Record<string, string> = {
-  FROZEN: "托管中",
-  LOCKED: "已锁定",
-  RELEASED: "已放款",
-  REFUNDED: "已退款",
-};
-
 const PROPOSAL_TEXT: Record<string, string> = {
-  SUBMITTED: "待选",
-  SELECTED: "已中标",
-  REJECTED: "未中选",
+  SUBMITTED: "待选定",
+  SELECTED: "已选定",
+  REJECTED: "未选上",
   WITHDRAWN: "已撤回",
 };
 
-type TabKey =
-  | "overview"
-  | "kyc"
-  | "roles"
-  | "builder"
-  | "needs"
-  | "pledges"
-  | "proposals"
-  | "publish";
+type TabKey = "overview" | "kyc" | "roles" | "builder" | "needs" | "proposals" | "publish";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "overview", label: "概览" },
@@ -92,8 +62,7 @@ const TABS: { key: TabKey; label: string }[] = [
   { key: "roles", label: "角色与信誉" },
   { key: "builder", label: "开发者资料" },
   { key: "needs", label: "我的需求" },
-  { key: "pledges", label: "我的承诺" },
-  { key: "proposals", label: "我的提案" },
+  { key: "proposals", label: "我的应征" },
   { key: "publish", label: "发布需求" },
 ];
 
@@ -109,28 +78,19 @@ function Empty({ children }: { children: ReactNode }) {
 export function ConsoleDashboard({
   user,
   needs,
-  pledges,
   proposals,
   builderProfile,
   dbError,
 }: {
   user: ConsoleUser;
   needs: ConsoleNeed[];
-  pledges: ConsolePledge[];
   proposals: ConsoleProposal[];
   builderProfile: BuilderProfileData | null;
   dbError: boolean;
 }) {
   const [tab, setTab] = useState<TabKey>("overview");
 
-  const activeTotal = useMemo(
-    () =>
-      pledges
-        .filter((p) => p.status === "FROZEN" || p.status === "LOCKED")
-        .reduce((sum, p) => sum + BigInt(p.amount), 0n),
-    [pledges],
-  );
-  const activeCount = pledges.filter((p) => p.status === "FROZEN" || p.status === "LOCKED").length;
+  const receivedProposals = needs.reduce((sum, n) => sum + (n.proposalCount ?? 0), 0);
   const verified = user.kycStatus === "VERIFIED";
 
   return (
@@ -182,8 +142,8 @@ export function ConsoleDashboard({
             <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {[
                 { label: "我发布的需求", value: `${needs.length}`, tab: "needs" as TabKey },
-                { label: "托管中承诺", value: displayMoney(activeTotal), tab: "pledges" as TabKey },
-                { label: "我的提案", value: `${proposals.length}`, tab: "proposals" as TabKey },
+                { label: "收到的应征", value: `${receivedProposals}`, tab: "needs" as TabKey },
+                { label: "我的应征", value: `${proposals.length}`, tab: "proposals" as TabKey },
                 { label: "实名认证", value: verified ? "已完成" : "未完成", tab: "kyc" as TabKey },
               ].map((c) => (
                 <button
@@ -222,7 +182,7 @@ export function ConsoleDashboard({
             </section>
 
             <p className="text-xs text-slate-400">
-              投票与领取需求已对所有登录用户开放（一人一票）；涉及资金的领取与承诺仍需实名认证。
+              平台只提供需求发布与展示，不参与交易、不代收代付。需求方与实现方请自行沟通、自行结算。
             </p>
           </div>
         )}
@@ -243,70 +203,21 @@ export function ConsoleDashboard({
                 href={`/needs/${item.id}`}
                 className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 hover:border-slate-400"
               >
-                <div>
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={item.status} />
-                    {item.modeLabel && (
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
-                        {item.modeLabel}
-                      </span>
-                    )}
                     <span className="text-xs text-slate-400">
                       {displayDate(item.publishedAt ?? item.createdAt)}
                     </span>
                   </div>
                   <div className="mt-1 font-medium">{item.title}</div>
                   <div className="mt-1 text-xs text-slate-500">
-                    {item.mode === "BOUNTY"
-                      ? `悬赏 ${displayMoney(item.bountyAmount ?? "0")} · 已全额托管`
-                      : item.mode === "OPEN"
-                        ? "无偿求助 · 开发者自愿接单"
-                        : `${item.voteCount}/${item.voteThreshold} 票 · 已承诺 ${displayMoney(item.pledgedAmount)} / ${displayMoney(item.targetAmount)}`}
+                    收到 {item.proposalCount} 份应征
+                    {item.budgetNote ? ` · ${item.budgetNote.slice(0, 40)}` : ""}
                   </div>
                 </div>
-                <span className="text-sm text-slate-400">→</span>
+                <span className="shrink-0 text-sm text-slate-400">→</span>
               </Link>
-            ))}
-          </div>
-        )}
-
-        {tab === "pledges" && (
-          <div className="space-y-3">
-            <p className="text-sm text-slate-500">
-              托管中 {activeCount} 笔，合计 {displayMoney(activeTotal)}
-            </p>
-            {pledges.length === 0 && (
-              <Empty>
-                还没有承诺过任何需求。
-                <Link href="/needs" className="text-slate-900 underline">
-                  去需求广场看看
-                </Link>
-              </Empty>
-            )}
-            {pledges.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4"
-              >
-                <Link href={`/needs/${item.needId}`} className="min-w-0 flex-1 hover:opacity-80">
-                  <div className="font-medium">{item.needTitle}</div>
-                  <div className="mt-1 text-xs text-slate-500">
-                    {displayDate(item.createdAt)} · {PLEDGE_TEXT[item.status] ?? item.status}
-                  </div>
-                </Link>
-                <div className="flex items-center gap-3">
-                  <div className="text-right">
-                    <div className="font-semibold">{displayMoney(item.amount)}</div>
-                    <div className="text-xs text-slate-400">预购订金</div>
-                  </div>
-                  {item.status === "FROZEN" && (
-                    <WithdrawPledgeButton
-                      pledgeId={item.id}
-                      amountLabel={displayMoney(item.amount)}
-                    />
-                  )}
-                </div>
-              </div>
             ))}
           </div>
         )}
@@ -314,11 +225,11 @@ export function ConsoleDashboard({
         {tab === "proposals" && (
           <div className="space-y-3">
             <p className="text-sm text-slate-500">
-              在竞标中的需求下提交方案，发起者选定后进入开发阶段。
+              在「征集中」的需求下提交应征；需求方选定后，双方自行联系与结算。
             </p>
             {proposals.length === 0 && (
               <Empty>
-                还没有提交过提案。
+                还没有提交过应征。
                 <Link href="/needs" className="text-slate-900 underline">
                   去需求广场找需求
                 </Link>
@@ -333,7 +244,8 @@ export function ConsoleDashboard({
                 <div>
                   <div className="font-medium">{item.needTitle}</div>
                   <div className="mt-1 text-xs text-slate-500">
-                    {displayDate(item.createdAt)} · 工期 {item.durationDays} 天 ·{" "}
+                    {displayDate(item.createdAt)}
+                    {item.durationDays ? ` · 工期 ${item.durationDays} 天` : ""} ·{" "}
                     <span
                       className={
                         item.status === "SELECTED"
@@ -348,8 +260,10 @@ export function ConsoleDashboard({
                   </div>
                 </div>
                 <div className="text-right">
-                  <div className="font-semibold">{displayMoney(item.quote)}</div>
-                  <div className="text-xs text-slate-400">报价</div>
+                  <div className="font-semibold">
+                    {item.quote ? `参考 ¥${(Number(item.quote) / 100).toLocaleString("zh-CN")}` : "面议"}
+                  </div>
+                  <div className="text-xs text-slate-400">预估费用</div>
                 </div>
               </Link>
             ))}
@@ -359,7 +273,7 @@ export function ConsoleDashboard({
         {tab === "publish" && (
           <div>
             <p className="mb-4 text-sm text-slate-500">
-              先把需求说清楚，再决定用哪种方式找人做。发布需已完成实名认证。
+              把需求说清楚就行，预算可以写在备注里。发布需已完成实名认证。
             </p>
             {verified ? (
               <NewNeedForm />

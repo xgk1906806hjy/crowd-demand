@@ -11,11 +11,11 @@ export default async function Home() {
   const session = await getSession();
 
   let hot: NeedListItemView[] = [];
-  let pledge: NeedListItemView[] = [];
+  let latest: NeedListItemView[] = [];
   let dbError = false;
   try {
     const service = new NeedQueryService();
-    [hot, pledge] = await Promise.all([service.top("hot", 3), service.top("pledge", 3)]);
+    [hot, latest] = await Promise.all([service.top("hot", 3), service.top("latest", 3)]);
   } catch {
     dbError = true;
   }
@@ -32,7 +32,7 @@ export default async function Home() {
       <section className="text-center">
         <h1 className="text-4xl font-bold tracking-tight">需求社 · crowd-demand</h1>
         <p className="mx-auto mt-4 max-w-2xl text-slate-600">
-          提出真实需求，用付费承诺筛选优先级，由开发者提案竞标并交付，验收达标后放款。
+          把真实需求说清楚，让愿意做的人看见并应征。平台只负责发布与展示，沟通和交易由双方自行完成。
         </p>
         <div className="mt-8 flex justify-center gap-3">
           <Link href="/needs" className="rounded-lg bg-slate-900 px-5 py-2.5 text-white hover:bg-slate-700">
@@ -117,7 +117,7 @@ export default async function Home() {
                 查看全部 →
               </Link>
             </div>
-            <p className="mt-1 text-xs text-slate-400">按支持票数排序，票数达标进入承诺期</p>
+            <p className="mt-1 text-xs text-slate-400">按收到的应征数量排序，越具体越容易被接</p>
             <div className="mt-4 space-y-3">
               {hot.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
@@ -131,19 +131,19 @@ export default async function Home() {
 
           <div>
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold">承诺榜</h2>
-              <Link href="/needs?sort=pledge" className="text-sm text-slate-500 hover:text-slate-900">
+              <h2 className="text-lg font-semibold">最新需求</h2>
+              <Link href="/needs?sort=latest" className="text-sm text-slate-500 hover:text-slate-900">
                 查看全部 →
               </Link>
             </div>
-            <p className="mt-1 text-xs text-slate-400">按已到账的预购订金排序，钱比票更真实</p>
+            <p className="mt-1 text-xs text-slate-400">刚刚发布的需求，抢先看看有没有你能接的</p>
             <div className="mt-4 space-y-3">
-              {pledge.length === 0 ? (
+              {latest.length === 0 ? (
                 <p className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-sm text-slate-500">
-                  暂无承诺
+                  暂无需求
                 </p>
               ) : (
-                pledge.map((item) => <NeedCard key={item.id} item={item} />)
+                latest.map((item) => <NeedCard key={item.id} item={item} />)
               )}
             </div>
           </div>

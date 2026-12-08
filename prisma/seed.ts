@@ -31,8 +31,10 @@ async function main() {
         targetAudience: "经常出差的职场人",
         expectedForm: "桌面端小工具 / Web 应用",
         status: NeedStatus.COLLECTING,
-        targetAmount: 100000n, // 1000.00 元
-        voteThreshold: 100,
+        budgetNote: "预算 1000 元左右，可谈；也可以按实际工时结算。",
+        commitmentAcceptedAt: new Date(),
+        commitmentVersion: "v1-2026-12-08",
+        publishedAt: new Date(),
       },
     });
   }

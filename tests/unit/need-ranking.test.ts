@@ -1,56 +1,41 @@
 import { describe, it, expect } from "vitest";
 import {
-  buildNeedOrderBy,
-  computeProgress,
-  normalizeSort,
   NEED_SORTS,
+  SORT_LABEL,
+  normalizeSort,
+  buildNeedOrderBy,
 } from "@/domain/need/query";
 
-describe("榜单排序（F08）", () => {
-  it("未知排序回退为热度榜", () => {
+describe("需求榜单排序（F08 / F34）", () => {
+  it("只保留三种口径", () => {
+    expect([...NEED_SORTS]).toEqual(["hot", "latest", "deadline"]);
+    expect(SORT_LABEL.hot).toBe("应征最多");
+    expect(SORT_LABEL.latest).toBe("最新发布");
+    expect(SORT_LABEL.deadline).toBe("即将截止");
+  });
+
+  it("未知或旧口径回退到 hot", () => {
     expect(normalizeSort(null)).toBe("hot");
-    expect(normalizeSort("xxx")).toBe("hot");
-    expect(normalizeSort("pledge")).toBe("pledge");
+    expect(normalizeSort("pledge")).toBe("hot");
+    expect(normalizeSort("bogus")).toBe("hot");
   });
 
-  it("热度榜按票数降序", () => {
-    const order = buildNeedOrderBy("hot");
-    expect(order[0]).toEqual({ voteCount: "desc" });
+  it("hot 按应征数量倒序", () => {
+    expect(buildNeedOrderBy("hot")[0]).toEqual({ proposals: { _count: "desc" } });
   });
 
-  it("承诺榜按承诺金额降序", () => {
-    const order = buildNeedOrderBy("pledge");
-    expect(order[0]).toEqual({ pledgedAmount: "desc" });
+  it("latest 按发布时间倒序", () => {
+    expect(buildNeedOrderBy("latest")[0]).toEqual({ publishedAt: "desc" });
   });
 
-  it("最新榜按发布时间降序", () => {
-    const order = buildNeedOrderBy("latest");
-    expect(order[0]).toEqual({ publishedAt: "desc" });
+  it("deadline 按截止时间正序", () => {
+    expect(buildNeedOrderBy("deadline")[0]).toEqual({ deadline: "asc" });
   });
 
-  it("即将截止按截止时间升序", () => {
-    const order = buildNeedOrderBy("deadline");
-    expect(order[0]).toEqual({ deadline: "asc" });
-  });
-
-  it("每种排序都带稳定的次级排序", () => {
-    for (const sort of NEED_SORTS) {
-      expect(buildNeedOrderBy(sort).length).toBeGreaterThan(1);
+  it("所有排序都以 id 兜底，保证分页稳定", () => {
+    for (const s of NEED_SORTS) {
+      const order = buildNeedOrderBy(s);
+      expect(order[order.length - 1]).toEqual({ id: "asc" });
     }
-  });
-
-  it("进度百分比计算", () => {
-    expect(computeProgress(0n, 10_000n)).toBe(0);
-    expect(computeProgress(5_000n, 10_000n)).toBe(50);
-    expect(computeProgress(2_500n, 10_000n)).toBe(25);
-    expect(computeProgress(1_000n, 3_000n)).toBe(33.3);
-  });
-
-  it("目标金额为 0 时不除零", () => {
-    expect(computeProgress(1_000n, 0n)).toBe(0);
-  });
-
-  it("超额完成保留百分比但不超过上限", () => {
-    expect(computeProgress(20_000n, 10_000n)).toBe(200);
   });
 });

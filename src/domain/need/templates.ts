@@ -1,5 +1,3 @@
-import type { NeedMode } from "@prisma/client";
-
 /**
  * 需求模板与发布引导（F21）。
  *
@@ -13,8 +11,6 @@ export interface NeedTemplate {
   name: string;
   /** 一句话说明适合什么需求 */
   hint: string;
-  /** 推荐模式，仅作默认选中，用户可改 */
-  mode: NeedMode;
   titleExample: string;
   expectedForm: string;
   audience: string;
@@ -24,16 +20,11 @@ export interface NeedTemplate {
   checklist: readonly string[];
 }
 
-const CROWDFUND: NeedMode = "CROWDFUND";
-const BOUNTY: NeedMode = "BOUNTY";
-const OPEN: NeedMode = "OPEN";
-
 export const NEED_TEMPLATES: readonly NeedTemplate[] = [
   {
     id: "tool",
     name: "小工具 / 脚本",
     hint: "重复手工操作，想一键完成",
-    mode: BOUNTY,
     titleExample: "能把微信群里的会议通知自动整理成日程的小工具",
     expectedForm: "网页工具 / 浏览器插件",
     audience: "经常开线上会的小团队",
@@ -50,7 +41,6 @@ export const NEED_TEMPLATES: readonly NeedTemplate[] = [
     id: "app-feature",
     name: "App / 小程序功能",
     hint: "现有产品缺一个具体功能",
-    mode: CROWDFUND,
     titleExample: "给记账 App 加一个「按项目分摊」的功能",
     expectedForm: "微信小程序 / App 内新页面",
     audience: "需要按项目报销的自由职业者",
@@ -67,7 +57,6 @@ export const NEED_TEMPLATES: readonly NeedTemplate[] = [
     id: "report",
     name: "数据报表 / 看板",
     hint: "多个数据源想合成一张表",
-    mode: BOUNTY,
     titleExample: "把三个平台的订单数据合成一张日报看板",
     expectedForm: "网页看板 + 每日自动刷新",
     audience: "同时运营多个渠道的小商家",
@@ -84,7 +73,6 @@ export const NEED_TEMPLATES: readonly NeedTemplate[] = [
     id: "automation",
     name: "流程自动化",
     hint: "多系统之间反复搬运数据",
-    mode: OPEN,
     titleExample: "客户填表后自动建档并通知负责人",
     expectedForm: "自动化脚本 / Webhook 集成",
     audience: "没有开发资源的 3-5 人小团队",
@@ -105,7 +93,6 @@ export function findTemplate(id: string | null | undefined): NeedTemplate | null
 }
 
 export interface TemplatePrefill {
-  mode: NeedMode;
   titleExample: string;
   description: string;
   expectedForm: string;
@@ -118,7 +105,6 @@ export function applyTemplate(id: string | null | undefined): TemplatePrefill | 
   const tpl = findTemplate(id);
   if (!tpl) return null;
   return {
-    mode: tpl.mode,
     titleExample: tpl.titleExample,
     description: tpl.description,
     expectedForm: tpl.expectedForm,

@@ -2,24 +2,24 @@ import { NextRequest } from "next/server";
 import { env } from "@/lib/env";
 import { toResponse } from "@/lib/api-response";
 import { err, ok, DomainError } from "@/domain/shared/result";
-import { expireOverdueNeeds } from "@/domain/pledge/lifecycle";
 import { collectClues } from "@/domain/clue/collect";
 import { analyzeHourly } from "@/domain/clue/analyze";
 
 export const dynamic = "force-dynamic";
 
 /**
- * POST /api/internal/cron —— 定时任务入口（F11 + F29）。
+ * POST /api/internal/cron —— 定时任务入口（F29）。
  *
  * 由部署侧的 cron 容器携带 `x-cron-secret` 定期调用：
- * - expire：到期承诺的流拍与全额退款（每次执行，幂等）；
- * - clues：外部渠道需求采集，写入候选缓冲区（按 CLUE_INGEST_INTERVAL_MIN 节流，v0.8 默认 10 分钟）；
+ * - clues：外部渠道需求采集，写入候选缓冲区（按 CLUE_INGEST_INTERVAL_MIN 节流，默认 10 分钟）；
  * - clue-hourly：把最近一小时（约 6 轮）候选合并交模型聚类，提取重复度最高且有意义的需求后入库
  *   （按 CLUE_ANALYZE_INTERVAL_MIN 节流，默认 60 分钟）；
- * - all：三者依次执行（expire 每次、clues 与 clue-hourly 各自按间隔节流）。
- * 可选 JSON body：{ "job": "expire" | "clues" | "clue-hourly" | "all", "force": true }；
+ * - all：两者依次执行（各自按间隔节流）。
+ * 可选 JSON body：{ "job": "clues" | "clue-hourly" | "all", "force": true }；
  * force 跳过节流，供联调/冒烟使用。
  * 未配置 CRON_SECRET 或密钥不匹配时一律拒绝，避免被公开触发。
+ *
+ * v0.9：原 expire（到期流拍退款）随资金链路一并下线。
  */
 export async function POST(req: NextRequest) {
   const secret = env.CRON_SECRET;
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
   let force = false;
   try {
     const body = (await req.json()) as { job?: unknown; force?: unknown };
-    if (body.job === "expire" || body.job === "clues" || body.job === "clue-hourly" || body.job === "all") {
+    if (body.job === "clues" || body.job === "clue-hourly" || body.job === "all") {
       job = body.job;
     }
     if (body.force === true) force = true;
@@ -45,9 +45,6 @@ export async function POST(req: NextRequest) {
   }
 
   const out: Record<string, unknown> = { ranAt: new Date().toISOString() };
-  if (job === "all" || job === "expire") {
-    out.expire = await expireOverdueNeeds();
-  }
   if (job === "all" || job === "clues") {
     out.clues = await collectClues({ force });
   }

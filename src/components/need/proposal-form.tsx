@@ -5,19 +5,18 @@ import { useRouter } from "next/navigation";
 
 interface Props {
   needId: string;
-  /** 可报价上限（元）；null 表示无偿需求，不涉及金额 */
-  maxQuoteYuan: string | null;
 }
 
-/** 开发者提交方案（F12）。 */
-export function ProposalForm({ needId, maxQuoteYuan }: Props) {
+/** 提交应征方案（F12）：只做信息对接，平台不代收代付。 */
+export function ProposalForm({ needId }: Props) {
   const router = useRouter();
   const [form, setForm] = useState({
     understanding: "",
     spec: "",
     quoteYuan: "",
-    durationDays: "14",
+    durationDays: "",
     pastCases: "",
+    contact: "",
   });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -37,9 +36,10 @@ export function ProposalForm({ needId, maxQuoteYuan }: Props) {
         body: JSON.stringify({
           understanding: form.understanding,
           spec: form.spec,
-          quoteYuan: maxQuoteYuan === null ? "0" : form.quoteYuan,
-          durationDays: Number(form.durationDays),
+          quoteYuan: form.quoteYuan || null,
+          durationDays: form.durationDays || null,
           pastCases: form.pastCases || null,
+          contact: form.contact || null,
         }),
       });
       const data = await res.json();
@@ -47,7 +47,7 @@ export function ProposalForm({ needId, maxQuoteYuan }: Props) {
         setMessage(data.error ?? "提交失败");
         return;
       }
-      setMessage("提案已提交，等待发起者选标");
+      setMessage("应征已提交，需求方会看到你的方案");
       router.refresh();
     } finally {
       setBusy(false);
@@ -59,11 +59,9 @@ export function ProposalForm({ needId, maxQuoteYuan }: Props) {
 
   return (
     <form onSubmit={submit} className="rounded-xl border border-violet-200 bg-violet-50/40 p-4">
-      <div className="text-sm font-semibold text-slate-800">我是开发者，提交方案</div>
+      <div className="text-sm font-semibold text-slate-800">我要应征这个需求</div>
       <p className="mt-1 text-xs text-slate-500">
-        {maxQuoteYuan === null
-          ? "无偿需求不涉及付款，报价固定为 0；需求方选定后由你自愿交付。"
-          : `同一需求只能提交一份提案；报价不得超过托管金额 ¥${maxQuoteYuan}。`}
+        同一需求只能提交一份应征。平台只负责展示，沟通与交易由双方自行完成。
       </p>
 
       <div className="mt-3 space-y-3">
@@ -82,7 +80,7 @@ export function ProposalForm({ needId, maxQuoteYuan }: Props) {
         </div>
         <div>
           <label htmlFor="spec" className="text-xs font-medium text-slate-600">
-            可执行规格（≥50 字）
+            实现思路（≥50 字）
           </label>
           <textarea
             id="spec"
@@ -94,32 +92,44 @@ export function ProposalForm({ needId, maxQuoteYuan }: Props) {
           />
         </div>
         <div className="grid gap-3 md:grid-cols-2">
-          {maxQuoteYuan !== null && (
-            <div>
-              <label htmlFor="quote" className="text-xs font-medium text-slate-600">
-                报价（元）
-              </label>
-              <input
-                id="quote"
-                value={form.quoteYuan}
-                onChange={(e) => update("quoteYuan", e.target.value)}
-                inputMode="decimal"
-                className={field}
-              />
-            </div>
-          )}
+          <div>
+            <label htmlFor="quote" className="text-xs font-medium text-slate-600">
+              预估费用（元，选填）
+            </label>
+            <input
+              id="quote"
+              value={form.quoteYuan}
+              onChange={(e) => update("quoteYuan", e.target.value)}
+              inputMode="decimal"
+              placeholder="留空表示面议"
+              className={field}
+            />
+          </div>
           <div>
             <label htmlFor="duration" className="text-xs font-medium text-slate-600">
-              工期（天）
+              预计工期（天，选填）
             </label>
             <input
               id="duration"
               value={form.durationDays}
               onChange={(e) => update("durationDays", e.target.value)}
               inputMode="numeric"
+              placeholder="留空表示待沟通"
               className={field}
             />
           </div>
+        </div>
+        <div>
+          <label htmlFor="contact" className="text-xs font-medium text-slate-600">
+            联系方式（选填）
+          </label>
+          <input
+            id="contact"
+            value={form.contact}
+            onChange={(e) => update("contact", e.target.value)}
+            placeholder="微信 / 邮箱 / 手机号，便于需求方联系你"
+            className={field}
+          />
         </div>
         <div>
           <label htmlFor="pastCases" className="text-xs font-medium text-slate-600">
@@ -142,7 +152,7 @@ export function ProposalForm({ needId, maxQuoteYuan }: Props) {
         disabled={busy}
         className="mt-3 rounded-lg bg-violet-600 px-5 py-2 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-50"
       >
-        {busy ? "提交中…" : "提交提案"}
+        {busy ? "提交中…" : "提交应征"}
       </button>
     </form>
   );

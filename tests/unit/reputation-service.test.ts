@@ -1,77 +1,74 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { ReputationService } from "@/domain/reputation/service";
 
-type MemProject = { builderId: string; status: string };
-
-function makeMemoryDb(projects: MemProject[]) {
-  const db = {
-    project: {
-      count: async ({ where }: any) => {
-        const builderId = where.proposal?.builderId;
-        let rows = projects.filter((p) => p.builderId === builderId);
-        if (where.status) rows = rows.filter((p) => p.status === where.status);
-        return rows.length;
-      },
+/** v0.9 信誉分：以「应征被选定」为正向信号，不再依赖项目与放款。 */
+function makeDb(rows: Array<{ builderId: string; status: string }>) {
+  return {
+    proposal: {
+      count: async ({ where }: { where: { builderId: string; status?: string } }) =>
+        rows.filter(
+          (r) =>
+            r.builderId === where.builderId &&
+            (where.status === undefined || r.status === where.status),
+        ).length,
     },
     user: {
       update: async () => ({}),
     },
   };
-  return db as any;
 }
 
-describe("ReputationService", () => {
-  it("无项目时为基础分 60", async () => {
-    const service = new ReputationService(makeMemoryDb([]));
-    const view = await service.compute("b1");
+describe("ReputationService（F03 / F34）", () => {
+  let rows: Array<{ builderId: string; status: string }>;
+
+  beforeEach(() => {
+    rows = [];
+  });
+
+  it("没有应征时为基础分 60", async () => {
+    const svc = new ReputationService(makeDb(rows) as never);
+    const view = await svc.compute("u1");
     expect(view.score).toBe(60);
     expect(view.totalProjects).toBe(0);
-    expect(view.refundRate).toBe(0);
+    expect(view.completedProjects).toBe(0);
   });
 
-  it("完成项目加分：1 个完成 = 68", async () => {
-    const service = new ReputationService(makeMemoryDb([{ builderId: "b1", status: "COMPLETED" }]));
-    const view = await service.compute("b1");
+  it("每被选定一次加 8 分", async () => {
+    rows.push({ builderId: "u1", status: "SELECTED" });
+    const svc = new ReputationService(makeDb(rows) as never);
+    const view = await svc.compute("u1");
     expect(view.score).toBe(68);
     expect(view.completedProjects).toBe(1);
-  });
-
-  it("退款项目扣分：2 完成 + 1 退款 = 66", async () => {
-    const service = new ReputationService(
-      makeMemoryDb([
-        { builderId: "b1", status: "COMPLETED" },
-        { builderId: "b1", status: "COMPLETED" },
-        { builderId: "b1", status: "REFUNDED" },
-      ]),
-    );
-    const view = await service.compute("b1");
-    expect(view.score).toBe(66);
-    expect(view.refundedProjects).toBe(1);
-    expect(view.refundRate).toBeCloseTo(1 / 3);
-  });
-
-  it("分数上限收敛到 100", async () => {
-    const projects = Array.from({ length: 20 }, () => ({ builderId: "b1", status: "COMPLETED" }));
-    const service = new ReputationService(makeMemoryDb(projects));
-    expect((await service.compute("b1")).score).toBe(100);
-  });
-
-  it("分数下限收敛到 0", async () => {
-    const projects = Array.from({ length: 10 }, () => ({ builderId: "b1", status: "REFUNDED" }));
-    const service = new ReputationService(makeMemoryDb(projects));
-    expect((await service.compute("b1")).score).toBe(0);
-  });
-
-  it("只统计当前开发者的项目", async () => {
-    const service = new ReputationService(
-      makeMemoryDb([
-        { builderId: "b1", status: "COMPLETED" },
-        { builderId: "b2", status: "COMPLETED" },
-        { builderId: "b2", status: "REFUNDED" },
-      ]),
-    );
-    const view = await service.compute("b1");
     expect(view.totalProjects).toBe(1);
-    expect(view.completedProjects).toBe(1);
+  });
+
+  it("未被选定的应征计入总数但不加分", async () => {
+    rows.push({ builderId: "u1", status: "SUBMITTED" }, { builderId: "u1", status: "REJECTED" });
+    const svc = new ReputationService(makeDb(rows) as never);
+    const view = await svc.compute("u1");
+    expect(view.score).toBe(60);
+    expect(view.totalProjects).toBe(2);
+    expect(view.completedProjects).toBe(0);
+  });
+
+  it("上限 100 分", async () => {
+    for (let i = 0; i < 20; i += 1) rows.push({ builderId: "u1", status: "SELECTED" });
+    const svc = new ReputationService(makeDb(rows) as never);
+    const view = await svc.compute("u1");
+    expect(view.score).toBe(100);
+  });
+
+  it("只统计本人的应征", async () => {
+    rows.push({ builderId: "u1", status: "SELECTED" }, { builderId: "u2", status: "SELECTED" });
+    const svc = new ReputationService(makeDb(rows) as never);
+    expect((await svc.compute("u1")).completedProjects).toBe(1);
+    expect((await svc.compute("u2")).completedProjects).toBe(1);
+  });
+
+  it("退款相关字段恒为 0（平台不再经手资金）", async () => {
+    const svc = new ReputationService(makeDb(rows) as never);
+    const view = await svc.compute("u1");
+    expect(view.refundedProjects).toBe(0);
+    expect(view.refundRate).toBe(0);
   });
 });

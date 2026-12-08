@@ -57,7 +57,7 @@ export default async function NeedsPage({ searchParams }: { searchParams: Search
         <div>
           <h1 className="text-2xl font-bold">需求广场</h1>
           <p className="mt-1 text-sm text-slate-500">
-            有偿悬赏、无偿求助、众筹三种方式并存。悬赏先托管再选方案，无偿由开发者自愿接单。
+            所有需求一视同仁：说清痛点、写清预算（备注），等人应征。平台只做发布与展示，交易由双方自行完成。
           </p>
         </div>
         <form action="/needs" className="flex items-center gap-2">
