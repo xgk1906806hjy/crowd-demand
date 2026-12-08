@@ -140,13 +140,28 @@ case "${1:-up}" in
       sleep 2
     done
     PORT=$(grep -E '^HTTP_PORT=' deploy/.env.production | cut -d= -f2- || echo 80)
+    # nginx 的 upstream 只在自身启动时解析一次 app:3000，app 容器重建后 IP 会变，
+    # 不重载 nginx 会一直打到已消失的旧 IP（表现为部署成功但整站 502）。
+    # reload 会重读配置并重新解析上游，且不断开现有连接。
+    log "重载网关以重新解析上游地址..."
+    $COMPOSE exec -T nginx nginx -s reload >/dev/null 2>&1 || $COMPOSE restart nginx >/dev/null 2>&1 || true
+    sleep 1
+    for i in $(seq 1 10); do
+      if curl -fsS -m 5 -o /dev/null "http://127.0.0.1:${PORT:-80}/api/health" 2>/dev/null; then
+        log "网关连通性正常"
+        break
+      fi
+      if [ "$i" -eq 10 ]; then fail "网关 10 次探测仍不可达，请检查 nginx 配置与 app 容器状态"; fi
+      sleep 1
+    done
     APP_URL=$(grep -E '^NEXT_PUBLIC_APP_URL=' deploy/.env.production | cut -d= -f2- || echo "")
     log "部署完成：${APP_URL:-http://localhost:${PORT:-80}}"
     log "健康检查：curl http://127.0.0.1:${PORT:-80}/api/health"
     ;;
   logs)    $COMPOSE logs -f --tail=100 "${2:-app}" ;;
   migrate) check_prereq; $COMPOSE up -d postgres; ensure_schema; apply_patches ;;
-  restart) $COMPOSE restart app ;;
+  # restart 会换掉 app 容器 IP，必须同步重载 nginx，否则整站 502
+  restart) $COMPOSE restart app && $COMPOSE exec -T nginx nginx -s reload >/dev/null 2>&1 || $COMPOSE restart nginx ;;
   down)    $COMPOSE down ;;
   status)  $COMPOSE ps ;;
   *)       fail "未知命令：$1（可用：up | migrate | logs | restart | down | status）" ;;

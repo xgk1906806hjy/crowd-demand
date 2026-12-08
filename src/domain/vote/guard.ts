@@ -30,6 +30,8 @@ export interface VoteGuardInput {
   votesLastHour?: number;
   /** 该设备是否已对本需求投过票 */
   sameDeviceVoted?: boolean;
+  /** 冷却期覆盖值（毫秒），用于按环境调整；不传则用 VOTE_GUARD.minAccountAgeMs */
+  minAccountAgeMs?: number;
   now?: Date;
 }
 
@@ -39,11 +41,12 @@ export type VoteGuardResult =
 
 export function evaluateVoteGuard(input: VoteGuardInput): VoteGuardResult {
   const now = input.now ?? new Date();
+  const minAge = input.minAccountAgeMs ?? VOTE_GUARD.minAccountAgeMs;
 
-  if (input.accountCreatedAt) {
+  if (input.accountCreatedAt && minAge > 0) {
     const age = now.getTime() - input.accountCreatedAt.getTime();
-    if (age < VOTE_GUARD.minAccountAgeMs) {
-      const waitMin = Math.ceil((VOTE_GUARD.minAccountAgeMs - age) / 60_000);
+    if (age < minAge) {
+      const waitMin = Math.ceil((minAge - age) / 60_000);
       return {
         allow: false,
         code: "ACCOUNT_TOO_NEW",

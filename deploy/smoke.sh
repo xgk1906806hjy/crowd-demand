@@ -59,6 +59,14 @@ api() {
 body_of() { printf '%s' "$1" | sed '$d'; }
 code_of() { printf '%s' "$1" | tail -1; }
 
+# 直接对业务库执行 SQL（演示环境专用：驱动状态流转、调整测试数据）
+psql_exec() {
+  $COMPOSE exec -T postgres psql \
+    -U "$(grep -E '^POSTGRES_USER=' deploy/.env.production | cut -d= -f2- || echo crowd)" \
+    -d "$(grep -E '^POSTGRES_DB=' deploy/.env.production | cut -d= -f2- || echo crowd_demand)" \
+    -tAc "$1" 2>&1
+}
+
 # 断言：HTTP 200 且 data 非空
 assert_ok() {
   local label="$1" resp="$2"
@@ -162,6 +170,19 @@ NEED_STATUS=$(body_of "$resp" | json_get '.data.status')
 log "需求初始状态：$NEED_STATUS"
 
 # ---------- 3. 投票 ----------
+# F22 反刷票：新注册账号 10 分钟内不可投票。先验证闸门确实拦得住，
+# 再回拨测试账号的注册时间跑通投票链路（仅改测试数据，不影响真实规则）。
+resp=$(api "$JAR_B" POST "/api/needs/$NEED_ID/vote" '{"action":"UP"}')
+if body_of "$resp" | grep -q "注册时间过短"; then
+  ok "反刷票闸门生效（新账号 10 分钟内投票被拒）"
+else
+  bad "反刷票闸门未生效（HTTP $(code_of "$resp")：$(body_of "$resp" | head -c 120)）"
+fi
+
+resp=$(api "$JAR_B" GET /api/auth/me)
+UID_B=$(body_of "$resp" | json_get '.data.id')
+psql_exec "UPDATE \"User\" SET \"createdAt\" = now() - interval '11 minutes' WHERE id = '$UID_B'" >/dev/null 2>&1
+
 resp=$(api "$JAR_B" POST "/api/needs/$NEED_ID/vote" '{"action":"UP"}')
 assert_ok "投票支持" "$resp"
 

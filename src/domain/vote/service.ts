@@ -5,6 +5,7 @@ import { ok, err, DomainError, type Result } from "@/domain/shared/result";
 import { isVotable, NEED_STATUS_LABEL } from "@/domain/need/state-machine";
 import { transitionNeedInTx } from "@/domain/need/transition";
 import { evaluateVoteGuard, hashDevice } from "@/domain/vote/guard";
+import { env } from "@/lib/env";
 
 export interface VoteResultView {
   voted: boolean;
@@ -75,6 +76,7 @@ export class VoteService {
       accountCreatedAt: user.createdAt ?? null,
       votesLastHour,
       sameDeviceVoted: deviceVotes > 0,
+      minAccountAgeMs: env.VOTE_MIN_ACCOUNT_AGE_SEC * 1000,
     });
     if (!guard.allow) {
       await writeAudit({

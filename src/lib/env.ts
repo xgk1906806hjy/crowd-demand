@@ -26,6 +26,14 @@ const schema = z.object({
   /** 内部定时任务密钥；未配置时 /api/internal/cron 一律拒绝 */
   CRON_SECRET: z.string().min(16).optional(),
 
+  // ---------- F22 反刷票 ----------
+  /**
+   * 新账号投票冷却期（秒），默认 600（10 分钟）。
+   * 生产保持默认；内部演示/验收实例可调小，便于评审注册后立即投票。
+   * 设为 0 表示关闭该道闸门（频率限制与设备去重仍然生效）。
+   */
+  VOTE_MIN_ACCOUNT_AGE_SEC: z.coerce.number().int().min(0).max(86_400).default(600),
+
   // ---------- F29 平台需求采集 ----------
   /**
    * 采集来源，逗号分隔：csdn / weixin / juejin / douyin / kuaishou（国内）/ hn / v2ex / reddit（海外）/ websearch。
@@ -103,6 +111,7 @@ export const env = schema.parse({
   APP_ENV: process.env.APP_ENV,
   SESSION_COOKIE_SECURE: process.env.SESSION_COOKIE_SECURE,
   CRON_SECRET: process.env.CRON_SECRET,
+  VOTE_MIN_ACCOUNT_AGE_SEC: process.env.VOTE_MIN_ACCOUNT_AGE_SEC,
   CLUE_SOURCES: process.env.CLUE_SOURCES,
   CLUE_INGEST_INTERVAL_MIN: process.env.CLUE_INGEST_INTERVAL_MIN,
   CLUE_ANALYZE_INTERVAL_MIN: process.env.CLUE_ANALYZE_INTERVAL_MIN,

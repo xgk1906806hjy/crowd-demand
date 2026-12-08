@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { KycStatus, NeedStatus } from "@prisma/client";
 import { VoteService } from "@/domain/vote/service";
+import { evaluateVoteGuard } from "@/domain/vote/guard";
 
 vi.mock("@/domain/shared/audit", () => ({ writeAudit: vi.fn().mockResolvedValue({}) }));
 
@@ -252,5 +253,25 @@ describe("反刷票前置校验（F22）", () => {
     const res = await service.cast("spam", "n1");
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe("RATE_LIMITED");
+  });
+});
+
+describe("冷却期可配置（VOTE_MIN_ACCOUNT_AGE_SEC）", () => {
+  const fresh = new Date(Date.now() - 60_000);
+
+  it("默认 10 分钟：1 分钟前注册的账号被拒", () => {
+    const res = evaluateVoteGuard({ accountCreatedAt: fresh });
+    expect(res.allow).toBe(false);
+    if (!res.allow) expect(res.code).toBe("ACCOUNT_TOO_NEW");
+  });
+
+  it("覆盖为 0 时关闭冷却，频率与设备闸门仍独立生效", () => {
+    expect(evaluateVoteGuard({ accountCreatedAt: fresh, minAccountAgeMs: 0 }).allow).toBe(true);
+    const limited = evaluateVoteGuard({ minAccountAgeMs: 0, votesLastHour: 20 });
+    expect(limited.allow).toBe(false);
+    if (!limited.allow) expect(limited.code).toBe("RATE_LIMITED");
+    const dup = evaluateVoteGuard({ minAccountAgeMs: 0, sameDeviceVoted: true });
+    expect(dup.allow).toBe(false);
+    if (!dup.allow) expect(dup.code).toBe("DEVICE_DUPLICATE");
   });
 });
