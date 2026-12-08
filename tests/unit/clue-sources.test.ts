@@ -2,6 +2,27 @@ import { describe, it, expect } from "vitest";
 import { parseCsdn } from "@/infrastructure/clue/csdn";
 import { parseWeixin } from "@/infrastructure/clue/weixin";
 import { parseJuejin } from "@/infrastructure/clue/juejin";
+import { CLUE_SOURCE_KEYS, createClueSources } from "@/infrastructure/clue/factory";
+import { env } from "@/lib/env";
+
+describe("采集来源装配（F29）", () => {
+  it("CLUE_SOURCES 默认覆盖全部 9 个渠道", () => {
+    const configured = env.CLUE_SOURCES.split(",").map((s) => s.trim());
+    expect(configured.sort()).toEqual([...CLUE_SOURCE_KEYS].sort());
+  });
+
+  it("每个已配置来源都能构造出适配器，且 key 不重复", () => {
+    const sources = createClueSources(["测试检索词"]);
+    // websearch 未配置 CLUE_SEARCH_API_URL 时会被跳过，因此允许少一个
+    const expected = CLUE_SOURCE_KEYS.length - (env.CLUE_SEARCH_API_URL ? 0 : 1);
+    expect(sources).toHaveLength(expected);
+    const keys = sources.map((s) => s.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const source of sources) {
+      expect(source.name.length).toBeGreaterThan(0);
+    }
+  });
+});
 
 describe("parseCsdn（CSDN 检索结果）", () => {
   it("清洗 <em> 高亮、按 articleid 归一、毫秒时间戳转 Date", () => {

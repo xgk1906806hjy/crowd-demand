@@ -27,8 +27,13 @@ const schema = z.object({
   CRON_SECRET: z.string().min(16).optional(),
 
   // ---------- F29 平台需求采集 ----------
-  /** 采集来源，逗号分隔：csdn / weixin / juejin / douyin / kuaishou（国内）/ hn / v2ex / reddit（海外）/ websearch */
-  CLUE_SOURCES: z.string().default("csdn,weixin,juejin,douyin,kuaishou,hn"),
+  /**
+   * 采集来源，逗号分隔：csdn / weixin / juejin / douyin / kuaishou（国内）/ hn / v2ex / reddit（海外）/ websearch。
+   * 默认全开 9 个；websearch 需另配 CLUE_SEARCH_API_URL，未配置时该来源自动跳过（不报错）。
+   */
+  CLUE_SOURCES: z
+    .string()
+    .default("csdn,weixin,juejin,douyin,kuaishou,hn,v2ex,reddit,websearch"),
   /** 采集节流间隔（分钟）：cron 每 5 分钟触发，但外部抓取按此间隔执行（v0.8 默认 10 分钟） */
   CLUE_INGEST_INTERVAL_MIN: z.string().default("10"),
   /** 小时聚合分析间隔（分钟）：把该窗口内 6 轮候选合并交模型聚类（v0.8） */

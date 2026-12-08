@@ -68,7 +68,7 @@ services:
       CRON_SECRET: ${CRON_SECRET:?CRON_SECRET is required}
       # F29 需求采集：来源（csdn/weixin/juejin/douyin/kuaishou/websearch/hn/v2ex/reddit，逗号分隔）、
       # 采集间隔（分钟，v0.8 默认 10）、小时聚合间隔（分钟，默认 60）、单来源超时（毫秒）
-      CLUE_SOURCES: ${CLUE_SOURCES:-csdn,weixin,juejin,douyin,kuaishou,hn}
+      CLUE_SOURCES: ${CLUE_SOURCES:-csdn,weixin,juejin,douyin,kuaishou,hn,v2ex,reddit,websearch}
       CLUE_INGEST_INTERVAL_MIN: ${CLUE_INGEST_INTERVAL_MIN:-10}
       CLUE_ANALYZE_INTERVAL_MIN: ${CLUE_ANALYZE_INTERVAL_MIN:-60}
       CLUE_ANALYZE_MAX_ITEMS: ${CLUE_ANALYZE_MAX_ITEMS:-200}
