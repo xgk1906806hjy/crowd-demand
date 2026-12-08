@@ -21,10 +21,11 @@ BEGIN;
 -- ------------------------------------------------------------
 -- 0. 保留管理员账号
 -- ------------------------------------------------------------
+-- 优先保留 username='admin' 的账号，其次保留最早的 OPERATOR
 CREATE TEMP TABLE keep_admin ON COMMIT DROP AS
 SELECT id FROM "User"
-WHERE 'OPERATOR' = ANY(roles)
-ORDER BY "createdAt" ASC
+WHERE username = 'admin' OR 'OPERATOR' = ANY(roles)
+ORDER BY (username = 'admin') DESC, "createdAt" ASC
 LIMIT 1;
 
 -- ------------------------------------------------------------
@@ -46,10 +47,18 @@ DELETE FROM "AuditLog";
 
 DELETE FROM "User" WHERE id NOT IN (SELECT id FROM keep_admin);
 
--- 管理员昵称补全（演示环境里显示得像个真实运营号）
+-- 默认管理员账号：admin / 12345
+-- 仅演示环境使用；正式对外前必须改密码，或直接删除该账号改用真实运营账号。
+-- 密码为 scrypt(N=16384,r=8,p=1) 哈希，盐随本次生成，明文不入库。
 UPDATE "User"
-SET nickname = '需求社小助手', "reputationScore" = 60, "updatedAt" = now()
-WHERE id IN (SELECT id FROM keep_admin) AND (nickname IS NULL OR nickname = '');
+SET nickname = '管理员',
+    username = 'admin',
+    "passwordHash" = 'scrypt$6d58378e385dd7f37ea2ae8491e3b805$cc9129b2b7b2f18e3221dddef5de6b6338601a1892a139e8fc40aae3908c45c0',
+    "passwordFailedAttempts" = 0,
+    "passwordLockedUntil" = NULL,
+    "reputationScore" = 60,
+    "updatedAt" = now()
+WHERE id IN (SELECT id FROM keep_admin);
 
 -- ------------------------------------------------------------
 -- 2. 账号
