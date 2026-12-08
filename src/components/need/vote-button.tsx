@@ -3,6 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { getDeviceId } from "@/lib/device";
 
 interface Props {
   needId: string;
@@ -30,9 +31,13 @@ export function VoteButton({
     setBusy(true);
     setMessage("");
     try {
+      const deviceId = getDeviceId();
       const res = await fetch(`/api/needs/${needId}/vote`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(deviceId ? { "x-device-id": deviceId } : {}),
+        },
         body: JSON.stringify({ action }),
       });
       const data = await res.json();

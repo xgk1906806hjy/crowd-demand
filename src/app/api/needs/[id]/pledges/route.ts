@@ -22,9 +22,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   const { id } = await ctx.params;
 
-  let body: { amountYuan?: unknown; idempotencyKey?: unknown };
+  let body: { amountYuan?: unknown; tier?: unknown; idempotencyKey?: unknown };
   try {
-    body = (await req.json()) as { amountYuan?: unknown; idempotencyKey?: unknown };
+    body = (await req.json()) as {
+      amountYuan?: unknown;
+      tier?: unknown;
+      idempotencyKey?: unknown;
+    };
   } catch {
     return toResponse(err("请求体格式不正确", DomainError.VALIDATION));
   }
@@ -46,6 +50,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       : undefined;
 
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? undefined;
+  const tier = typeof body.tier === "string" && body.tier.trim() ? body.tier.trim() : null;
   const service = new PledgeService();
-  return toResponse(await service.pledge(session.userId, id, { amount, idempotencyKey }, ip));
+  return toResponse(
+    await service.pledge(session.userId, id, { amount, tier, idempotencyKey }, ip),
+  );
 }

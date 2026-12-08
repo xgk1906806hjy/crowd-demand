@@ -253,6 +253,83 @@ describe("验收放款与结算（F15/F16/F17）", () => {
   });
 });
 
+describe("无偿认领零金额里程碑（F30）", () => {
+  function seedOpen() {
+    const ctx = makeFinanceDb();
+    ctx.users.set("owner", { id: "owner", kycStatus: KycStatus.VERIFIED, roles: [UserRole.REQUESTER] });
+    ctx.users.set("builder", {
+      id: "builder",
+      kycStatus: KycStatus.VERIFIED,
+      roles: [UserRole.BUILDER],
+      nickname: "开发者甲",
+    });
+    ctx.needs.set("n2", {
+      id: "n2",
+      status: NeedStatus.IN_PROGRESS,
+      mode: "OPEN",
+      deadline: null,
+      targetAmount: 0n,
+      pledgedAmount: 0n,
+      requesterId: "owner",
+    });
+    ctx.proposals.push({
+      id: "pr2",
+      needId: "n2",
+      builderId: "builder",
+      quote: 0n,
+      status: ProposalStatus.SELECTED,
+      understanding: "理解",
+      spec: "规格",
+      durationDays: 10,
+      createdAt: new Date(),
+    });
+    ctx.projects.push({
+      id: "pj2",
+      needId: "n2",
+      proposalId: "pr2",
+      status: "IN_PROGRESS",
+      totalAmount: 0n,
+      releasedAmount: 0n,
+    });
+    return { ctx, service: new MilestoneService(ctx.db as never, new MockPaymentGateway()) };
+  }
+
+  it("零报价可拆分里程碑，节点金额全为 0", async () => {
+    const { ctx, service } = seedOpen();
+    const res = await service.plan("builder", "pj2", items);
+    expect(res.ok).toBe(true);
+    expect(ctx.milestones).toHaveLength(2);
+    expect(ctx.milestones.map((m) => m.releaseAmount)).toEqual([0n, 0n]);
+  });
+
+  it("零金额节点验收：不产生 Payout 与账本流水，项目与需求正常完成", async () => {
+    const { ctx, service } = seedOpen();
+    await service.plan("builder", "pj2", items);
+
+    for (const m of [...ctx.milestones]) {
+      const submitted = await service.submit("builder", m.id as string, "交付说明");
+      expect(submitted.ok).toBe(true);
+      const accepted = await service.accept("owner", m.id as string);
+      expect(accepted.ok).toBe(true);
+      if (accepted.ok) expect(accepted.value.released).toBe("0");
+    }
+
+    expect(ctx.payouts).toHaveLength(0);
+    expect(ctx.ledger.filter((e) => e.bizType === "RELEASE")).toHaveLength(0);
+    expect(ctx.projects[0]?.status).toBe("COMPLETED");
+    expect(ctx.needs.get("n2")?.status).toBe(NeedStatus.COMPLETED);
+  });
+
+  it("非无偿模式的零报价仍被拒绝", async () => {
+    const { ctx, service } = seedOpen();
+    const n = ctx.needs.get("n2");
+    if (n) n.mode = "BOUNTY";
+    const res = await service.plan("builder", "pj2", items);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("INVALID_STATE");
+  });
+});
+
 describe("验收顺序与外部通道容错（F15/F16）", () => {
   let ctx: ReturnType<typeof seed>["ctx"];
   let service: MilestoneService;

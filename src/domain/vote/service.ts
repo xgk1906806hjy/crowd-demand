@@ -4,6 +4,7 @@ import { writeAudit } from "@/domain/shared/audit";
 import { ok, err, DomainError, type Result } from "@/domain/shared/result";
 import { isVotable, NEED_STATUS_LABEL } from "@/domain/need/state-machine";
 import { transitionNeedInTx } from "@/domain/need/transition";
+import { evaluateVoteGuard, hashDevice } from "@/domain/vote/guard";
 
 export interface VoteResultView {
   voted: boolean;
@@ -22,10 +23,15 @@ export class VoteService {
   constructor(private readonly db: typeof prisma = prisma) {}
 
   /** 投支持票。重复投票幂等返回当前状态，不报错。 */
-  async cast(userId: string, needId: string, ip?: string): Promise<Result<VoteResultView>> {
+  async cast(
+    userId: string,
+    needId: string,
+    ip?: string,
+    deviceId?: string,
+  ): Promise<Result<VoteResultView>> {
     const user = await this.db.user.findUnique({
       where: { id: userId },
-      select: { id: true },
+      select: { id: true, createdAt: true },
     });
     if (!user) return err("用户不存在", DomainError.NOT_FOUND);
 
@@ -55,9 +61,40 @@ export class VoteService {
       });
     }
 
+    // F22 反刷票：新账号冷却 + 单账号频率 + 同设备同需求去重
+    const deviceHash = hashDevice(deviceId);
+    const [deviceVotes, votesLastHour] = await Promise.all([
+      deviceHash
+        ? this.db.vote.count({ where: { needId, deviceHash } })
+        : Promise.resolve(0),
+      this.db.vote.count({
+        where: { userId, createdAt: { gte: new Date(Date.now() - 60 * 60 * 1000) } },
+      }),
+    ]);
+    const guard = evaluateVoteGuard({
+      accountCreatedAt: user.createdAt ?? null,
+      votesLastHour,
+      sameDeviceVoted: deviceVotes > 0,
+    });
+    if (!guard.allow) {
+      await writeAudit({
+        action: "VOTE",
+        actorId: userId,
+        target: `need:${needId}`,
+        detail: { event: "VOTE_REJECTED", code: guard.code },
+        ip,
+      });
+      return err(
+        guard.message,
+        guard.code === "RATE_LIMITED" ? DomainError.RATE_LIMITED : DomainError.FORBIDDEN,
+      );
+    }
+
     // 事务内：写票 → 票数自增 → 达标则流转到承诺期
     const outcome = await this.db.$transaction(async (tx) => {
-      await tx.vote.create({ data: { needId, userId } });
+      await tx.vote.create({
+        data: { needId, userId, ...(deviceHash ? { deviceHash } : {}) },
+      });
       const updated = await tx.need.update({
         where: { id: needId },
         data: { voteCount: { increment: 1 } },

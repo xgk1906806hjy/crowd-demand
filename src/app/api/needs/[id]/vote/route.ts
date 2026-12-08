@@ -26,10 +26,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? undefined;
+  const deviceId = req.headers.get("x-device-id") ?? undefined;
   const service = new VoteService();
   const result =
     action === "UP"
-      ? await service.cast(session.userId, id, ip)
+      ? await service.cast(session.userId, id, ip, deviceId)
       : await service.cancel(session.userId, id, ip);
 
   return toResponse(result);

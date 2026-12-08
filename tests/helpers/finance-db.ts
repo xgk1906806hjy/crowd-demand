@@ -28,6 +28,8 @@ export type MemPledge = {
   needId: string;
   amount: bigint;
   status: string;
+  tier?: string | null;
+  refundedAt?: Date | null;
   idempotencyKey: string;
   paymentRef?: string | null;
   createdAt: Date;

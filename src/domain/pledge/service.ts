@@ -13,6 +13,7 @@ import { ok, err, DomainError, type Result } from "@/domain/shared/result";
 import { NEED_STATUS_LABEL, isPledgeable } from "@/domain/need/state-machine";
 import { transitionNeedInTx } from "@/domain/need/transition";
 import { computeProgress } from "@/domain/need/query";
+import { validateTierAmount, findTierById } from "@/domain/pledge/tiers";
 import { ESCROW_ACCOUNT, backerAccount, postTransfer } from "@/domain/ledger/service";
 import {
   createPaymentGateway,
@@ -24,6 +25,8 @@ export const MIN_PLEDGE_CENTS = 1_000n;
 
 export interface PledgeInput {
   amount: bigint;
+  /** 承诺档位（F23），可选；传了就必须与金额匹配 */
+  tier?: string | null;
   /** 客户端幂等键；不传则服务端生成。 */
   idempotencyKey?: string;
 }
@@ -69,6 +72,11 @@ export class PledgeService {
     if (input.amount > maxSingle) {
       return err(`单笔承诺不得超过 ${maxSingle / 100n} 元`, DomainError.VALIDATION);
     }
+
+    // F23：档位金额必须与承诺金额一致（防止前端改价）
+    const tierError = validateTierAmount(input.tier, input.amount);
+    if (tierError) return err(tierError, DomainError.VALIDATION);
+    const tierId = input.tier ? (findTierById(input.tier)?.id ?? null) : null;
 
     const user = await this.db.user.findUnique({
       where: { id: userId },
@@ -143,6 +151,7 @@ export class PledgeService {
           needId,
           amount: input.amount,
           status: PledgeStatus.FROZEN,
+          tier: tierId,
           idempotencyKey: key,
           paymentRef: frozen.ref,
         },
@@ -228,6 +237,116 @@ export class PledgeService {
       progress: computeProgress(outcome.pledgedAmount, outcome.targetAmount),
       needStatus: outcome.status,
       funded: outcome.funded,
+    });
+  }
+
+  /**
+   * 退出承诺（F23）：承诺截止前、且尚未达标锁定，可全额原路退回。
+   * 达标后资金已锁定进入竞标，不允许单方面退出（避免抽走项目预算）。
+   */
+  async withdraw(
+    userId: string,
+    pledgeId: string,
+    ip?: string,
+  ): Promise<Result<{ refunded: string; pledgedAmount: string; needStatus: NeedStatus }>> {
+    const pledge = await this.db.pledge.findUnique({
+      where: { id: pledgeId },
+      select: { id: true, userId: true, needId: true, amount: true, status: true },
+    });
+    if (!pledge) return err("承诺不存在", DomainError.NOT_FOUND);
+    if (pledge.userId !== userId) return err("只能撤回自己的承诺", DomainError.FORBIDDEN);
+    if (pledge.status !== PledgeStatus.FROZEN) {
+      return err("该承诺已锁定或已处理，无法撤回", DomainError.INVALID_STATE);
+    }
+
+    const need = await this.db.need.findUnique({
+      where: { id: pledge.needId },
+      select: {
+        id: true,
+        status: true,
+        mode: true,
+        deadline: true,
+        pledgedAmount: true,
+      },
+    });
+    if (!need) return err("需求不存在", DomainError.NOT_FOUND);
+    if (need.mode !== NeedMode.CROWDFUND) {
+      return err("该需求不是众筹模式，无需退出承诺", DomainError.INVALID_STATE);
+    }
+    if (!isPledgeable(need.status)) {
+      return err(
+        `当前状态为「${NEED_STATUS_LABEL[need.status]}」，仅承诺中可退出`,
+        DomainError.INVALID_STATE,
+      );
+    }
+    if (need.deadline && need.deadline.getTime() <= Date.now()) {
+      return err("承诺已截止，无法撤回", DomainError.INVALID_STATE);
+    }
+    if (need.pledgedAmount < pledge.amount) {
+      return err("需求已承诺金额异常，请联系运营核对", DomainError.CONFLICT);
+    }
+
+    const key = `pledge-withdraw:${pledge.id}`;
+    let gatewayRef: string;
+    try {
+      gatewayRef = (
+        await this.gateway.refund({ amount: pledge.amount, reference: key })
+      ).ref;
+    } catch {
+      return err("退款通道调用失败，请稍后重试", DomainError.SERVICE_UNAVAILABLE);
+    }
+
+    try {
+      await this.db.$transaction(async (tx) => {
+        await postTransfer(tx, {
+          from: ESCROW_ACCOUNT,
+          to: backerAccount(userId),
+          amount: pledge.amount,
+          bizType: "REFUND",
+          bizId: key,
+          idempotencyKey: key,
+          pledgeId: pledge.id,
+          memo: "退出承诺，预购订金原路退回",
+        });
+
+        await tx.pledge.update({
+          where: { id: pledge.id },
+          data: { status: PledgeStatus.REFUNDED, refundedAt: new Date() },
+        });
+
+        await tx.need.update({
+          where: { id: need.id },
+          data: { pledgedAmount: { decrement: pledge.amount } },
+        });
+
+        await tx.paymentOrder.create({
+          data: {
+            idempotencyKey: key,
+            type: "REFUND",
+            amount: pledge.amount,
+            status: "SUCCESS",
+            gateway: this.gateway.provider,
+            gatewayRef,
+            payload: { needId: need.id, pledgeId: pledge.id, kind: "PLEDGE_WITHDRAW" },
+          },
+        });
+      });
+    } catch {
+      return err("退款记账失败，请稍后重试", DomainError.SERVICE_UNAVAILABLE);
+    }
+
+    await writeAudit({
+      action: "REFUND",
+      actorId: userId,
+      target: `need:${need.id}`,
+      detail: { event: "PLEDGE_WITHDRAWN", pledgeId: pledge.id, amount: pledge.amount.toString() },
+      ip,
+    });
+
+    return ok({
+      refunded: pledge.amount.toString(),
+      pledgedAmount: (need.pledgedAmount - pledge.amount).toString(),
+      needStatus: need.status,
     });
   }
 

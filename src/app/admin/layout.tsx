@@ -20,11 +20,17 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           <Link href="/admin" className="hover:text-slate-900">
             概览
           </Link>
+          <Link href="/admin/dashboard" className="hover:text-slate-900">
+            数据看板
+          </Link>
           <Link href="/admin/needs" className="hover:text-slate-900">
             需求审核
           </Link>
           <Link href="/admin/reports" className="hover:text-slate-900">
             举报处理
+          </Link>
+          <Link href="/admin/builders" className="hover:text-slate-900">
+            开发者认证
           </Link>
           <Link href="/admin/clues" className="hover:text-slate-900">
             需求线索

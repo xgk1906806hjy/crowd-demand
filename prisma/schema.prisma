@@ -12,10 +12,10 @@ datasource db {
 // ============================================================
 
 enum UserRole {
-  REQUESTER   // 需求发起者
-  BACKER      // 支持者
-  BUILDER     // 开发者
-  OPERATOR    // 运营方
+  REQUESTER // 需求发起者
+  BACKER // 支持者
+  BUILDER // 开发者
+  OPERATOR // 运营方
 }
 
 enum KycStatus {
@@ -26,34 +26,34 @@ enum KycStatus {
 }
 
 enum NeedStatus {
-  DRAFT       // 草稿
-  COLLECTING  // 征集中（发布后）
-  PLEDGING    // 承诺中（达到票数门槛）
-  BIDDING     // 竞标中（承诺达标，资金锁定）
+  DRAFT // 草稿
+  COLLECTING // 征集中（发布后）
+  PLEDGING // 承诺中（达到票数门槛）
+  BIDDING // 竞标中（承诺达标，资金锁定）
   IN_PROGRESS // 开发中
-  ACCEPTING   // 验收中
-  COMPLETED   // 已完成
-  FAILED      // 已流拍
-  REFUNDED    // 已退款
+  ACCEPTING // 验收中
+  COMPLETED // 已完成
+  FAILED // 已流拍
+  REFUNDED // 已退款
 }
 
 /// 需求模式（PRD v0.2）：决定"怎么进入可接单状态"和"钱从哪来"。
 enum NeedMode {
-  CROWDFUND   // 众筹：投票 → 付费承诺达标 → 解锁（多人出资）
-  BOUNTY      // 有偿悬赏：需求方预付全额托管，发布即可收方案（单人出资）
-  OPEN        // 无偿认领：无资金，发布即可收方案
+  CROWDFUND // 众筹：投票 → 付费承诺达标 → 解锁（多人出资）
+  BOUNTY // 有偿悬赏：需求方预付全额托管，发布即可收方案（单人出资）
+  OPEN // 无偿认领：无资金，发布即可收方案
 }
 
 enum PledgeStatus {
-  FROZEN      // 已冻结在托管
-  LOCKED      // 达标后锁定
-  RELEASED    // 已放款
-  REFUNDED    // 已退还
+  FROZEN // 已冻结在托管
+  LOCKED // 达标后锁定
+  RELEASED // 已放款
+  REFUNDED // 已退还
 }
 
 enum ProposalStatus {
   SUBMITTED
-  SELECTED    // 中标
+  SELECTED // 中标
   REJECTED
   WITHDRAWN
 }
@@ -67,14 +67,14 @@ enum MilestoneStatus {
 }
 
 enum LedgerDirection {
-  DEBIT       // 借：资金流出账户
-  CREDIT      // 贷：资金流入账户
+  DEBIT // 借：资金流出账户
+  CREDIT // 贷：资金流入账户
 }
 
 enum LedgerAccountType {
-  BACKER      // 支持者承诺账户（虚拟）
-  ESCROW      // 平台托管账户（虚拟，对应持牌机构账户）
-  BUILDER     // 开发者收款账户（虚拟）
+  BACKER // 支持者承诺账户（虚拟）
+  ESCROW // 平台托管账户（虚拟，对应持牌机构账户）
+  BUILDER // 开发者收款账户（虚拟）
 }
 
 enum AuditAction {
@@ -97,24 +97,24 @@ enum AuditAction {
 // ============================================================
 
 model User {
-  id              String    @id @default(cuid())
-  phone           String?   @unique
-  email           String?   @unique
-  username        String?   @unique       // 用户名密码注册（F32）：小写归一，全局唯一
+  id              String     @id @default(cuid())
+  phone           String?    @unique
+  email           String?    @unique
+  username        String?    @unique // 用户名密码注册（F32）：小写归一，全局唯一
   nickname        String?
   avatarUrl       String?
   roles           UserRole[] @default([BACKER])
-  kycStatus       KycStatus @default(NONE)
-  kycIdNumberHash String?   @unique       // 已实名身份证号 HMAC，一人一号（F02）
-  reputationScore Int       @default(0)   // 信誉分（F03）
+  kycStatus       KycStatus  @default(NONE)
+  kycIdNumberHash String?    @unique // 已实名身份证号 HMAC，一人一号（F02）
+  reputationScore Int        @default(0) // 信誉分（F03）
 
   // 账号密码登录（F31）：scrypt 哈希，禁止明文；失败锁定防爆破
   passwordHash           String?
   passwordFailedAttempts Int       @default(0)
   passwordLockedUntil    DateTime?
 
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   kycRecords      KycRecord[]
   needs           Need[]          @relation("NeedRequester")
@@ -122,6 +122,9 @@ model User {
   pledges         Pledge[]
   proposals       Proposal[]      @relation("ProposalBuilder")
   auditLogs       AuditLog[]
+  builderProfile  BuilderProfile?
+  reviewsWritten  Review[]        @relation("ReviewAuthor")
+  reviewsReceived Review[]        @relation("ReviewTarget")
 
   @@index([phone])
   @@index([email])
@@ -129,29 +132,29 @@ model User {
 }
 
 model KycRecord {
-  id           String     @id @default(cuid())
+  id           String    @id @default(cuid())
   userId       String
-  user         User       @relation(fields: [userId], references: [id])
+  user         User      @relation(fields: [userId], references: [id])
   realName     String
-  idNumberHash String     // 身份证号哈希，禁止明文存储
-  provider     String     // 适配器标识：mock / third-party
+  idNumberHash String // 身份证号哈希，禁止明文存储
+  provider     String // 适配器标识：mock / third-party
   status       KycStatus
   reason       String?
-  createdAt    DateTime   @default(now())
+  createdAt    DateTime  @default(now())
 
   @@index([userId])
 }
 
 model VerificationCode {
-  id        String   @id @default(cuid())
-  target    String   // 手机号或邮箱
-  channel   String   // sms / email
-  codeHash  String   // 验证码哈希，禁止明文
-  purpose   String   // LOGIN / KYC
-  expiresAt DateTime
+  id         String    @id @default(cuid())
+  target     String // 手机号或邮箱
+  channel    String // sms / email
+  codeHash   String // 验证码哈希，禁止明文
+  purpose    String // LOGIN / KYC
+  expiresAt  DateTime
   consumedAt DateTime?
-  attempts  Int      @default(0)
-  createdAt DateTime @default(now())
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now())
 
   @@index([target, purpose])
 }
@@ -161,36 +164,37 @@ model VerificationCode {
 // ============================================================
 
 model Need {
-  id            String     @id @default(cuid())
-  requesterId   String
-  requester     User       @relation("NeedRequester", fields: [requesterId], references: [id])
-  title         String
-  description   String     @db.Text
+  id             String     @id @default(cuid())
+  requesterId    String
+  requester      User       @relation("NeedRequester", fields: [requesterId], references: [id])
+  title          String
+  description    String     @db.Text
   targetAudience String?
-  expectedForm  String?
-  attachments   String[]   @default([])  // OSS 对象 key
-  status        NeedStatus @default(DRAFT)
+  expectedForm   String?
+  attachments    String[]   @default([]) // OSS 对象 key
+  status         NeedStatus @default(DRAFT)
   /// 需求模式：众筹 / 悬赏 / 无偿认领（发布后不可更改）
-  mode          NeedMode   @default(CROWDFUND)
+  mode           NeedMode   @default(CROWDFUND)
   /// 悬赏金额（分），仅 BOUNTY 模式非 0；发布时需全额预付进托管
-  bountyAmount  BigInt     @default(0)
+  bountyAmount   BigInt     @default(0)
   /// 方案征集截止时间，仅 BOUNTY / OPEN 使用
   bountyDeadline DateTime?
-  voteThreshold Int        @default(100) // 进入承诺期的票数门槛
-  voteCount     Int        @default(0)   // 冗余票数，榜单排序用（F07/F08）
-  targetAmount  BigInt     @default(0)   // 承诺目标金额（分）
-  pledgedAmount BigInt     @default(0)   // 已承诺金额（分），由 F09 维护，榜单排序用
-  deadline      DateTime?
-  publishedAt   DateTime?
-  createdAt     DateTime   @default(now())
-  updatedAt     DateTime   @updatedAt
+  voteThreshold  Int        @default(100) // 进入承诺期的票数门槛
+  voteCount      Int        @default(0) // 冗余票数，榜单排序用（F07/F08）
+  targetAmount   BigInt     @default(0) // 承诺目标金额（分）
+  pledgedAmount  BigInt     @default(0) // 已承诺金额（分），由 F09 维护，榜单排序用
+  deadline       DateTime?
+  publishedAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
 
-  votes         Vote[]
-  statusLogs    NeedStatusLog[]
-  pledges       Pledge[]
-  proposals     Proposal[]
-  projects      Project[]
-  bountyEscrow  BountyEscrow?
+  votes        Vote[]
+  statusLogs   NeedStatusLog[]
+  pledges      Pledge[]
+  proposals    Proposal[]
+  projects     Project[]
+  bountyEscrow BountyEscrow?
+  reviews      Review[]
 
   @@index([status, publishedAt])
   @@index([status, voteCount])
@@ -220,28 +224,32 @@ model BountyEscrow {
 }
 
 model NeedStatusLog {
-  id         String     @id @default(cuid())
+  id         String      @id @default(cuid())
   needId     String
-  need       Need       @relation(fields: [needId], references: [id])
+  need       Need        @relation(fields: [needId], references: [id])
   fromStatus NeedStatus?
   toStatus   NeedStatus
   reason     String?
-  actorId    String?    // 操作者，系统流转时为 null
-  createdAt  DateTime   @default(now())
+  actorId    String? // 操作者，系统流转时为 null
+  createdAt  DateTime    @default(now())
 
   @@index([needId, createdAt])
 }
 
 model Vote {
-  id        String   @id @default(cuid())
-  needId    String
-  need      Need     @relation(fields: [needId], references: [id])
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  createdAt DateTime @default(now())
+  id         String   @id @default(cuid())
+  needId     String
+  need       Need     @relation(fields: [needId], references: [id])
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  /// 设备指纹哈希（F22）：仅存不可逆哈希，用于同设备重复投票识别
+  deviceHash String?
+  createdAt  DateTime @default(now())
 
-  @@unique([needId, userId])   // MVP 反刷票：一人一票
+  @@unique([needId, userId]) // MVP 反刷票：一人一票
   @@index([needId])
+  @@index([needId, deviceHash])
+  @@index([userId, createdAt])
 }
 
 // ============================================================
@@ -250,17 +258,21 @@ model Vote {
 // ============================================================
 
 model Pledge {
-  id            String        @id @default(cuid())
-  userId        String
-  user          User          @relation(fields: [userId], references: [id])
-  needId        String
-  need          Need          @relation(fields: [needId], references: [id])
-  amount        BigInt        // 承诺金额（分，整数）
-  status        PledgeStatus  @default(FROZEN)
-  idempotencyKey String       @unique  // 幂等键，防止重复扣款
-  paymentRef    String?       // 托管方流水号
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id])
+  needId         String
+  need           Need         @relation(fields: [needId], references: [id])
+  amount         BigInt // 承诺金额（分，整数）
+  status         PledgeStatus @default(FROZEN)
+  /// 承诺档位标识（F23），自定义金额为 null
+  tier           String?
+  /// 支持者主动退出承诺的时间（F23），仅截止前可退
+  refundedAt     DateTime?
+  idempotencyKey String       @unique // 幂等键，防止重复扣款
+  paymentRef     String? // 托管方流水号
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   ledgerEntries LedgerEntry[]
 
@@ -269,36 +281,36 @@ model Pledge {
 }
 
 model LedgerEntry {
-  id            String            @id @default(cuid())
+  id             String            @id @default(cuid())
   // 复式账本：每笔资金变动由一借一贷两条流水组成
-  accountType   LedgerAccountType
-  accountId     String            // 虚拟账户标识（用户ID / ESCROW / 开发者ID）
-  direction     LedgerDirection
-  amount        BigInt            // 分，恒为正数；方向决定增减
-  balanceAfter  BigInt            // 余额快照（分）
-  bizType       String            // PLEDGE / RELEASE / REFUND
-  bizId         String            // 业务单号（pledgeId / payoutId / refundId）
-  pledgeId      String?
-  pledge        Pledge?           @relation(fields: [pledgeId], references: [id])
+  accountType    LedgerAccountType
+  accountId      String // 虚拟账户标识（用户ID / ESCROW / 开发者ID）
+  direction      LedgerDirection
+  amount         BigInt // 分，恒为正数；方向决定增减
+  balanceAfter   BigInt // 余额快照（分）
+  bizType        String // PLEDGE / RELEASE / REFUND
+  bizId          String // 业务单号（pledgeId / payoutId / refundId）
+  pledgeId       String?
+  pledge         Pledge?           @relation(fields: [pledgeId], references: [id])
   idempotencyKey String            @unique
-  memo          String?
-  createdAt     DateTime          @default(now())
+  memo           String?
+  createdAt      DateTime          @default(now())
 
   @@index([bizType, bizId])
   @@index([accountType, accountId, createdAt])
 }
 
 model PaymentOrder {
-  id            String   @id @default(cuid())
-  idempotencyKey String  @unique
-  type          String   // FREEZE / RELEASE / REFUND
-  amount        BigInt   // 分
-  status        String   // PENDING / SUCCESS / FAILED
-  gateway       String   // mock / licensed
-  gatewayRef    String?
-  payload       Json?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id             String   @id @default(cuid())
+  idempotencyKey String   @unique
+  type           String // FREEZE / RELEASE / REFUND
+  amount         BigInt // 分
+  status         String // PENDING / SUCCESS / FAILED
+  gateway        String // mock / licensed
+  gatewayRef     String?
+  payload        Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@index([type, status])
 }
@@ -308,25 +320,25 @@ model PaymentOrder {
 // ============================================================
 
 model Proposal {
-  id             String         @id @default(cuid())
-  needId         String
-  need           Need           @relation(fields: [needId], references: [id])
-  builderId      String
-  builder        User           @relation("ProposalBuilder", fields: [builderId], references: [id])
-  understanding  String         @db.Text   // 需求理解
-  spec           String         @db.Text   // 可执行规格
-  quote          BigInt         // 报价（分）
-  durationDays   Int            // 工期
-  pastCases      String?        @db.Text
-  status         ProposalStatus @default(SUBMITTED)
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  id            String         @id @default(cuid())
+  needId        String
+  need          Need           @relation(fields: [needId], references: [id])
+  builderId     String
+  builder       User           @relation("ProposalBuilder", fields: [builderId], references: [id])
+  understanding String         @db.Text // 需求理解
+  spec          String         @db.Text // 可执行规格
+  quote         BigInt // 报价（分）
+  durationDays  Int // 工期
+  pastCases     String?        @db.Text
+  status        ProposalStatus @default(SUBMITTED)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 
-  milestones     Milestone[]
-  projects       Project[]
-  votes          ProposalVote[]
+  milestones Milestone[]
+  projects   Project[]
+  votes      ProposalVote[]
 
-  @@unique([needId, builderId])   // 一个开发者对一个需求只提交一份提案
+  @@unique([needId, builderId]) // 一个开发者对一个需求只提交一份提案
   @@index([needId, status])
   @@index([builderId])
 }
@@ -336,7 +348,7 @@ model ProposalVote {
   proposalId String
   proposal   Proposal @relation(fields: [proposalId], references: [id])
   userId     String
-  weight     BigInt   // 依据承诺金额的投票权重（分）
+  weight     BigInt // 依据承诺金额的投票权重（分）
   createdAt  DateTime @default(now())
 
   @@unique([proposalId, userId])
@@ -344,54 +356,57 @@ model ProposalVote {
 
 model Project {
   id             String   @id @default(cuid())
-  needId         String   @unique   // 一个需求只能有一个中标项目
+  needId         String   @unique // 一个需求只能有一个中标项目
   need           Need     @relation(fields: [needId], references: [id])
   proposalId     String
   proposal       Proposal @relation(fields: [proposalId], references: [id])
   status         String   @default("IN_PROGRESS")
-  totalAmount    BigInt   // 托管总金额（分）
+  totalAmount    BigInt // 托管总金额（分）
   releasedAmount BigInt   @default(0) // 已释放（分）
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  milestones     Milestone[]
-  payouts        Payout[]
+  milestones Milestone[]
+  payouts    Payout[]
+  reviews    Review[]
 
   @@index([status])
 }
 
 model Milestone {
-  id           String          @id @default(cuid())
-  projectId    String
-  project      Project         @relation(fields: [projectId], references: [id])
-  proposalId   String
-  proposal     Proposal        @relation(fields: [proposalId], references: [id])
-  seq          Int             // 序号
-  title        String
-  deliverable  String          @db.Text
-  releaseRatio Int             // 放款比例（0-10000，万分比，避免小数）
-  releaseAmount BigInt         // 放款金额（分）
-  status       MilestoneStatus @default(PENDING)
-  submittedAt  DateTime?
-  acceptedAt   DateTime?
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
+  id            String          @id @default(cuid())
+  projectId     String
+  project       Project         @relation(fields: [projectId], references: [id])
+  proposalId    String
+  proposal      Proposal        @relation(fields: [proposalId], references: [id])
+  seq           Int // 序号
+  title         String
+  deliverable   String          @db.Text
+  /// 交付物清单（F25）：[{kind:"FILE|LINK|REPO|TEXT",name,url,note}]
+  deliverables  Json?
+  releaseRatio  Int // 放款比例（0-10000，万分比，避免小数）
+  releaseAmount BigInt // 放款金额（分）
+  status        MilestoneStatus @default(PENDING)
+  submittedAt   DateTime?
+  acceptedAt    DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
 
   @@unique([projectId, seq])
 }
 
 model Payout {
-  id            String   @id @default(cuid())
-  projectId     String
-  project       Project  @relation(fields: [projectId], references: [id])
-  milestoneId   String?
-  payeeId       String   // 开发者用户ID
-  amount        BigInt   // 分
-  status        String   @default("PENDING")
-  idempotencyKey String  @unique
-  gatewayRef    String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id             String   @id @default(cuid())
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id])
+  milestoneId    String?
+  payeeId        String // 开发者用户ID
+  amount         BigInt // 分
+  status         String   @default("PENDING")
+  idempotencyKey String   @unique
+  gatewayRef     String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   @@index([projectId])
 }
@@ -405,7 +420,7 @@ model AuditLog {
   action    AuditAction
   actorId   String?
   actor     User?       @relation(fields: [actorId], references: [id])
-  target    String?     // 被操作对象（如 need:xxx）
+  target    String? // 被操作对象（如 need:xxx）
   detail    Json?
   ip        String?
   createdAt DateTime    @default(now())
@@ -414,15 +429,15 @@ model AuditLog {
 }
 
 model Report {
-  id          String   @id @default(cuid())
-  reporterId  String
-  targetType  String   // NEED / PROPOSAL / USER
-  targetId    String
-  reason      String   @db.Text
-  status      String   @default("PENDING") // PENDING / RESOLVED / REJECTED
-  handledBy   String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id         String   @id @default(cuid())
+  reporterId String
+  targetType String // NEED / PROPOSAL / USER
+  targetId   String
+  reason     String   @db.Text
+  status     String   @default("PENDING") // PENDING / RESOLVED / REJECTED
+  handledBy  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@index([status, createdAt])
 }
@@ -433,7 +448,7 @@ model Report {
 
 enum ClueStatus {
   COLLECTED // 已采集（默认，公开热榜可见）
-  FEATURED  // 运营收录（热榜加权展示徽标）
+  FEATURED // 运营收录（热榜加权展示徽标）
   DISCARDED // 运营丢弃（不再展示、不再合并新提及）
 }
 
@@ -450,7 +465,7 @@ model DemandClue {
   id             String     @id @default(cuid())
   title          String
   summary        String     @db.Text
-  keywords       String[]   // 聚合匹配用关键词（标题指纹归一）
+  keywords       String[] // 聚合匹配用关键词（标题指纹归一）
   status         ClueStatus @default(COLLECTED)
   mentionCount   Int        @default(0) // 提及总次数（冗余，与 ClueMention 同步）
   mentionerCount Int        @default(0) // 提及人数（按来源+作者哈希去重）
@@ -493,16 +508,16 @@ model CronState {
 /// 单轮采集候选缓冲区（F29 v0.8 小时聚合用）
 /// 单轮只做筛选并写入这里，每小时任务再把这 6 轮候选合并交模型做跨条聚类，最后统一入库
 model ClueCandidate {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   sourceKey   String
   externalId  String
   title       String
-  excerpt     String   @db.Text
+  excerpt     String    @db.Text
   url         String
   authorKey   String
   mentionedAt DateTime
   roundId     String // 采集轮次标识（YYYYMMDDHHmm）
-  fetchedAt   DateTime @default(now())
+  fetchedAt   DateTime  @default(now())
   usedAt      DateTime? // 已被小时聚合消费的时间
 
   @@unique([sourceKey, externalId])
@@ -519,4 +534,68 @@ model ClueQuery {
 
   @@unique([query])
   @@index([createdAt])
+}
+
+// ============================================================
+// P1 增强：开发者认证与作品集（F24）/ 交付后评价（F26）
+// ============================================================
+
+/// 开发者资料（F24）：用户自助填写，运营审核后展示「已认证」徽标
+model BuilderProfile {
+  id             String    @id @default(cuid())
+  userId         String    @unique
+  user           User      @relation(fields: [userId], references: [id])
+  /// 一句话介绍（如「5 年前端，做过 3 个 SaaS」）
+  headline       String?
+  bio            String?   @db.Text
+  /// 技能标签，最多 12 个
+  skills         String[]  @default([])
+  portfolioUrl   String?
+  /// PENDING 待审核 / VERIFIED 已认证 / REJECTED 未通过
+  verifiedStatus String    @default("PENDING")
+  reviewNote     String?
+  reviewedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  items PortfolioItem[]
+
+  @@index([verifiedStatus])
+}
+
+/// 作品集条目（F24）
+model PortfolioItem {
+  id          String         @id @default(cuid())
+  profileId   String
+  profile     BuilderProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  title       String
+  description String?        @db.Text
+  url         String?
+  imageUrl    String?
+  sort        Int            @default(0)
+  createdAt   DateTime       @default(now())
+
+  @@index([profileId, sort])
+}
+
+/// 交付后双向评价（F26）：项目完成后，需求方与开发者各可评价一次
+model Review {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id])
+  needId    String
+  need      Need     @relation(fields: [needId], references: [id])
+  authorId  String
+  author    User     @relation("ReviewAuthor", fields: [authorId], references: [id])
+  targetId  String
+  target    User     @relation("ReviewTarget", fields: [targetId], references: [id])
+  /// REQUESTER_TO_BUILDER / BUILDER_TO_REQUESTER
+  direction String
+  /// 1-5 星
+  rating    Int
+  comment   String?  @db.Text
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, authorId])
+  @@index([targetId, createdAt])
 }

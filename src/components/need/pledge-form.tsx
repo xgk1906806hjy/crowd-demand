@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { centsToYuan } from "@/lib/money";
+import { PLEDGE_TIERS, findTierById } from "@/domain/pledge/tiers";
 
 interface Props {
   needId: string;
@@ -23,8 +24,10 @@ export function PledgeForm({
 }: Props) {
   const router = useRouter();
   const [amount, setAmount] = useState("49");
+  const [tier, setTier] = useState<string | null>("tier-49");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const selectedTier = findTierById(tier);
 
   if (!loggedIn) {
     return (
@@ -58,6 +61,7 @@ export function PledgeForm({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           amountYuan: amount,
+          tier: tier ?? undefined,
           // 幂等键：同一次点击重复提交不会重复扣款
           idempotencyKey: `pledge:${needId}:${Date.now()}`,
         }),
@@ -86,31 +90,47 @@ export function PledgeForm({
       </p>
 
       <div className="mt-3 flex flex-wrap gap-2">
-        {["9.9", "49", "99", "199"].map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            onClick={() => setAmount(preset)}
-            className={`rounded-lg border px-3 py-1.5 text-sm ${
-              amount === preset
-                ? "border-emerald-600 bg-white text-emerald-700"
-                : "border-slate-300 bg-white text-slate-600 hover:border-slate-500"
-            }`}
-          >
-            ¥{preset}
-          </button>
-        ))}
+        {PLEDGE_TIERS.map((t) => {
+          const active = tier === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => {
+                setAmount(centsToYuan(t.amount));
+                setTier(t.id);
+              }}
+              className={`rounded-lg border px-3 py-1.5 text-sm ${
+                active
+                  ? "border-emerald-600 bg-white text-emerald-700"
+                  : "border-slate-300 bg-white text-slate-600 hover:border-slate-500"
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
         <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2">
           <span className="text-sm text-slate-400">¥</span>
           <input
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(e) => {
+              setAmount(e.target.value);
+              setTier(null);
+            }}
             inputMode="decimal"
             className="w-20 py-1.5 text-sm outline-none"
             aria-label="自定义承诺金额"
           />
         </div>
       </div>
+
+      {selectedTier && (
+        <p className="mt-2 text-xs text-emerald-700">该档位权益：{selectedTier.perk}</p>
+      )}
+      <p className="mt-1 text-xs text-slate-400">
+        截止前可在「控制台 → 我的承诺」全额退出；达标锁定后不可退出。
+      </p>
 
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <button

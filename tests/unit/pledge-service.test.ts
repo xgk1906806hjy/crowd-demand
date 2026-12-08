@@ -124,3 +124,74 @@ describe("PledgeService 付费承诺（F09）", () => {
     }
   });
 });
+
+describe("承诺档位与退出机制（F23）", () => {
+  let ctx: ReturnType<typeof seed>["ctx"];
+  let service: PledgeService;
+
+  beforeEach(() => {
+    const s = seed();
+    ctx = s.ctx;
+    service = s.service;
+  });
+
+  it("档位金额与承诺金额不一致被拒绝", async () => {
+    const res = await service.pledge("u1", "n1", { amount: 1_000n, tier: "tier-49" });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
+    expect(ctx.pledges).toHaveLength(0);
+  });
+
+  it("档位一致时记录档位标识", async () => {
+    const res = await service.pledge("u1", "n1", { amount: 4_900n, tier: "tier-49" });
+    expect(res.ok).toBe(true);
+    expect(ctx.pledges[0]?.tier).toBe("tier-49");
+  });
+
+  it("承诺截止前可全额退出：账本冲回、需求金额回落", async () => {
+    const created = await service.pledge("u1", "n1", { amount: 4_900n });
+    expect(created.ok).toBe(true);
+    const pledgeId = ctx.pledges[0]?.id as string;
+
+    const res = await service.withdraw("u1", pledgeId);
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.refunded).toBe("4900");
+      expect(res.value.pledgedAmount).toBe("0");
+    }
+
+    expect(ctx.pledges[0]?.status).toBe(PledgeStatus.REFUNDED);
+    expect(ctx.pledges[0]?.refundedAt).toBeInstanceOf(Date);
+    expect(ctx.needs.get("n1")?.pledgedAmount).toBe(0n);
+    expect(ctx.ledger.filter((e) => e.bizType === "REFUND")).toHaveLength(2);
+    expect(ctx.orders.filter((o) => o.type === "REFUND")).toHaveLength(1);
+  });
+
+  it("达标锁定后不可退出", async () => {
+    const created = await service.pledge("u1", "n1", { amount: 4_900n });
+    expect(created.ok).toBe(true);
+    const pledge = ctx.pledges[0];
+    if (!pledge) throw new Error("pledge missing");
+    pledge.status = PledgeStatus.LOCKED;
+
+    const res = await service.withdraw("u1", pledge.id);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("INVALID_STATE");
+  });
+
+  it("不能退出他人的承诺", async () => {
+    await service.pledge("u1", "n1", { amount: 4_900n });
+    const res = await service.withdraw("u2", ctx.pledges[0]?.id as string);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("FORBIDDEN");
+  });
+
+  it("承诺截止后不可退出", async () => {
+    await service.pledge("u1", "n1", { amount: 4_900n });
+    const n = ctx.needs.get("n1");
+    if (n) n.deadline = new Date(Date.now() - 1000);
+    const res = await service.withdraw("u1", ctx.pledges[0]?.id as string);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("INVALID_STATE");
+  });
+});

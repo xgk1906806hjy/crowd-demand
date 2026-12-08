@@ -7,6 +7,8 @@ import { StatusBadge } from "@/components/need/status-badge";
 import { displayDate, displayMoney } from "@/lib/display";
 import { KycPanel } from "@/components/console/kyc-panel";
 import { RolePanel, ROLE_TEXT } from "@/components/console/role-panel";
+import { WithdrawPledgeButton } from "@/components/console/withdraw-pledge-button";
+import { BuilderPanel, type BuilderProfileData } from "@/components/console/builder-panel";
 import { NewNeedForm } from "@/components/need/new-need-form";
 
 export interface ConsoleUser {
@@ -74,12 +76,21 @@ const PROPOSAL_TEXT: Record<string, string> = {
   WITHDRAWN: "已撤回",
 };
 
-type TabKey = "overview" | "kyc" | "roles" | "needs" | "pledges" | "proposals" | "publish";
+type TabKey =
+  | "overview"
+  | "kyc"
+  | "roles"
+  | "builder"
+  | "needs"
+  | "pledges"
+  | "proposals"
+  | "publish";
 
 const TABS: { key: TabKey; label: string }[] = [
   { key: "overview", label: "概览" },
   { key: "kyc", label: "实名认证" },
   { key: "roles", label: "角色与信誉" },
+  { key: "builder", label: "开发者资料" },
   { key: "needs", label: "我的需求" },
   { key: "pledges", label: "我的承诺" },
   { key: "proposals", label: "我的提案" },
@@ -100,12 +111,14 @@ export function ConsoleDashboard({
   needs,
   pledges,
   proposals,
+  builderProfile,
   dbError,
 }: {
   user: ConsoleUser;
   needs: ConsoleNeed[];
   pledges: ConsolePledge[];
   proposals: ConsoleProposal[];
+  builderProfile: BuilderProfileData | null;
   dbError: boolean;
 }) {
   const [tab, setTab] = useState<TabKey>("overview");
@@ -218,6 +231,8 @@ export function ConsoleDashboard({
 
         {tab === "roles" && <RolePanel initialRoles={user.roles} />}
 
+        {tab === "builder" && <BuilderPanel initial={builderProfile} />}
+
         {tab === "needs" && (
           <div className="space-y-3">
             <p className="text-sm text-slate-500">共 {needs.length} 条</p>
@@ -269,22 +284,29 @@ export function ConsoleDashboard({
               </Empty>
             )}
             {pledges.map((item) => (
-              <Link
+              <div
                 key={item.id}
-                href={`/needs/${item.needId}`}
-                className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 hover:border-slate-400"
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4"
               >
-                <div>
+                <Link href={`/needs/${item.needId}`} className="min-w-0 flex-1 hover:opacity-80">
                   <div className="font-medium">{item.needTitle}</div>
                   <div className="mt-1 text-xs text-slate-500">
                     {displayDate(item.createdAt)} · {PLEDGE_TEXT[item.status] ?? item.status}
                   </div>
+                </Link>
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <div className="font-semibold">{displayMoney(item.amount)}</div>
+                    <div className="text-xs text-slate-400">预购订金</div>
+                  </div>
+                  {item.status === "FROZEN" && (
+                    <WithdrawPledgeButton
+                      pledgeId={item.id}
+                      amountLabel={displayMoney(item.amount)}
+                    />
+                  )}
                 </div>
-                <div className="text-right">
-                  <div className="font-semibold">{displayMoney(item.amount)}</div>
-                  <div className="text-xs text-slate-400">预购订金</div>
-                </div>
-              </Link>
+              </div>
             ))}
           </div>
         )}

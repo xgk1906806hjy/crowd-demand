@@ -20,6 +20,11 @@ import type { ProjectView } from "@/domain/milestone/service";
 import { MilestonePlanForm } from "@/components/need/milestone-plan-form";
 import { MilestoneActions } from "@/components/need/milestone-actions";
 import { ReportButton } from "@/components/need/report-button";
+import { BuilderService } from "@/domain/builder/service";
+import type { PublicBuilderCard } from "@/domain/builder/service";
+import { ReviewService } from "@/domain/review/service";
+import type { ReviewView } from "@/domain/review/service";
+import { ReviewForm } from "@/components/need/review-form";
 import { centsToYuan } from "@/lib/money";
 import { displayMoney, displayDate, displayDateTime, daysLeft } from "@/lib/display";
 import { NEED_STATUS_LABEL, isVotable } from "@/domain/need/state-machine";
@@ -72,12 +77,40 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
   }
   const hasProposed = session ? proposals.some((p) => p.builderId === session.userId) : false;
 
+  let builderCards: Record<string, PublicBuilderCard> = {};
+  try {
+    builderCards = await new BuilderService().publicCards(proposals.map((p) => p.builderId));
+  } catch {
+    builderCards = {};
+  }
+
   let project: ProjectView | null = null;
   try {
     const res = await new MilestoneService().getByNeed(id, session?.userId ?? null);
     if (res.ok) project = res.value;
   } catch {
     project = null;
+  }
+
+  let reviews: ReviewView[] = [];
+  let avgRating: number | null = null;
+  let canReview = false;
+  try {
+    const reviewSvc = new ReviewService();
+    const res = await reviewSvc.listByNeed(id);
+    if (res.ok) {
+      reviews = res.value.items;
+      avgRating = res.value.avgRating;
+    }
+    if (
+      project?.status === "COMPLETED" &&
+      session &&
+      (project.viewer.isRequester || project.viewer.isBuilder)
+    ) {
+      canReview = !(await reviewSvc.hasReviewed(project.projectId, session.userId));
+    }
+  } catch {
+    reviews = [];
   }
 
   const MILESTONE_STATUS_LABEL: Record<string, string> = {
@@ -288,6 +321,11 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-medium">{p.builderName}</span>
+                          {builderCards[p.builderId]?.verified && (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-xs text-emerald-700">
+                              已认证开发者
+                            </span>
+                          )}
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">
                             信誉 {p.builderReputation}
                           </span>
@@ -295,6 +333,16 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
                             {PROPOSAL_STATUS_LABEL[p.status] ?? p.status}
                           </span>
                         </div>
+                        {builderCards[p.builderId]?.headline && (
+                          <div className="mt-1 text-xs text-slate-500">
+                            {builderCards[p.builderId]?.headline}
+                            {builderCards[p.builderId]?.skills.length ? (
+                              <span className="ml-2 text-slate-400">
+                                {builderCards[p.builderId]?.skills.slice(0, 4).join(" · ")}
+                              </span>
+                            ) : null}
+                          </div>
+                        )}
                         <div className="mt-1 text-sm text-slate-700">
                           {need.mode === "OPEN" ? "无偿认领" : `报价 ${displayMoney(p.quote)}`} · 工期{" "}
                           {p.durationDays} 天
@@ -432,8 +480,7 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
       </div>
 
       {project && (
-        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
-          <div className="flex flex-wrap items-start justify-between gap-2">
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-700">项目执行</h2>
               <p className="mt-1 text-xs text-slate-400">
@@ -459,8 +506,30 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
                       </span>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">{m.deliverable}</p>
+                    {m.deliverables.length > 0 && (
+                      <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                        {m.deliverables.map((d, index) => (
+                          <li key={`${m.id}-d${index}`}>
+                            {d.url ? (
+                              <a
+                                href={d.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-slate-600 underline"
+                              >
+                                交付物：{d.name}
+                              </a>
+                            ) : (
+                              <span className="text-slate-600">交付物：{d.name}</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <div className="mt-1 text-xs text-slate-500">
-                      放款 {(m.releaseRatio / 100).toFixed(2)}% · {displayMoney(m.releaseAmount)}
+                      {project.quote === "0"
+                        ? `进度节点 ${(m.releaseRatio / 100).toFixed(0)}% · 无资金`
+                        : `放款 ${(m.releaseRatio / 100).toFixed(2)}% · ${displayMoney(m.releaseAmount)}`}
                     </div>
                   </div>
                   {project.viewer.isBuilder && m.status === "PENDING" && (
@@ -478,7 +547,46 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
             <p className="mt-3 text-sm text-slate-500">尚未拆分里程碑。</p>
           )}
 
-          {project.viewer.canPlan && <MilestonePlanForm projectId={project.projectId} />}
+          {project.viewer.canPlan && (
+            <MilestonePlanForm projectId={project.projectId} zeroAmount={project.quote === "0"} />
+          )}
+        </section>
+      )}
+
+      {(reviews.length > 0 || canReview) && (
+        <section className="mt-6 rounded-2xl border border-slate-200 bg-white p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-700">交付评价</h2>
+            {avgRating !== null && (
+              <span className="text-xs text-slate-500">
+                平均 {avgRating.toFixed(1)} / 5 · 共 {reviews.length} 条
+              </span>
+            )}
+          </div>
+
+          {canReview && project && <ReviewForm projectId={project.projectId} />}
+
+          {reviews.length > 0 && (
+            <ul className="mt-3 divide-y divide-slate-100">
+              {reviews.map((r) => (
+                <li key={r.id} className="py-3 text-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-slate-700">{r.authorName}</span>
+                    <span className="text-amber-500">
+                      {"★".repeat(r.rating)}
+                      <span className="text-slate-300">{"★".repeat(5 - r.rating)}</span>
+                    </span>
+                    <span className="text-xs text-slate-400">
+                      {r.direction === "REQUESTER_TO_BUILDER" ? "需求方评开发者" : "开发者评需求方"}
+                    </span>
+                  </div>
+                  {r.comment && (
+                    <p className="mt-1 whitespace-pre-wrap text-slate-600">{r.comment}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       )}
 

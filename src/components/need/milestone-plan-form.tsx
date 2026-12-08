@@ -15,8 +15,14 @@ const DEFAULT_ITEMS: Item[] = [
   { title: "上线与验收", deliverable: "部署上线，修复验收问题，交付源码", releaseRatio: 2000 },
 ];
 
-/** 拆分里程碑（F14）：比例合计必须 100%。 */
-export function MilestonePlanForm({ projectId }: { projectId: string }) {
+/** 拆分里程碑（F14）：比例合计必须 100%。无偿认领（F30）金额为 0，比例仅表示进度节点。 */
+export function MilestonePlanForm({
+  projectId,
+  zeroAmount = false,
+}: {
+  projectId: string;
+  zeroAmount?: boolean;
+}) {
   const router = useRouter();
   const [items, setItems] = useState<Item[]>(DEFAULT_ITEMS);
   const [busy, setBusy] = useState(false);
@@ -64,9 +70,13 @@ export function MilestonePlanForm({ projectId }: { projectId: string }) {
 
   return (
     <form onSubmit={submit} className="mt-4 rounded-xl border border-cyan-200 bg-cyan-50/40 p-4">
-      <div className="text-sm font-semibold text-slate-800">拆分里程碑与放款比例</div>
+      <div className="text-sm font-semibold text-slate-800">
+        {zeroAmount ? "拆分交付节点" : "拆分里程碑与放款比例"}
+      </div>
       <p className="mt-1 text-xs text-slate-500">
-        建议 2-4 个节点，比例合计 100%。每次验收通过后按比例从托管账户放款。
+        {zeroAmount
+          ? "无偿认领不涉及资金，比例只表示交付进度节点，合计 100%。每个节点仍需提交交付物并验收。"
+          : "建议 2-4 个节点，比例合计 100%。每次验收通过后按比例从托管账户放款。"}
       </p>
 
       <div className="mt-3 space-y-3">

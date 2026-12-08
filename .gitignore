@@ -41,3 +41,6 @@ next-env.d.ts
 
 # vercel
 .vercel
+
+# AI 协作工具本地数据（工作记忆等，不随仓库分发）
+/.workbuddy/

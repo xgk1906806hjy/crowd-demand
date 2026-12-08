@@ -14,12 +14,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const { id } = await ctx.params;
 
   let note = "";
+  let deliverables: unknown;
   try {
-    const body = (await req.json()) as { note?: unknown };
+    const body = (await req.json()) as { note?: unknown; deliverables?: unknown };
     if (typeof body.note === "string") note = body.note;
+    deliverables = body.deliverables;
   } catch {
     // 允许空请求体
   }
 
-  return toResponse(await new MilestoneService().submit(session.userId, id, note));
+  return toResponse(
+    await new MilestoneService().submit(session.userId, id, note, deliverables),
+  );
 }

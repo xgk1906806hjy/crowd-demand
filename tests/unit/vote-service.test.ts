@@ -12,9 +12,9 @@ type MemNeed = {
 };
 
 function makeDb() {
-  const users = new Map<string, { id: string; kycStatus: KycStatus }>();
+  const users = new Map<string, { id: string; kycStatus: KycStatus; createdAt?: Date }>();
   const needs = new Map<string, MemNeed>();
-  const votes: Array<{ id: string; needId: string; userId: string }> = [];
+  const votes: Array<{ id: string; needId: string; userId: string; deviceHash?: string; createdAt?: Date }> = [];
   const logs: Array<Record<string, unknown>> = [];
   let vid = 0;
 
@@ -61,11 +61,28 @@ function makeDb() {
           (v) =>
             v.needId === where.needId_userId.needId && v.userId === where.needId_userId.userId,
         ) ?? null,
-      create: async ({ data }: { data: { needId: string; userId: string } }) => {
-        const v = { id: `v${++vid}`, ...data };
+      create: async ({ data }: { data: { needId: string; userId: string; deviceHash?: string } }) => {
+        const v = { id: `v${++vid}`, createdAt: new Date(), ...data };
         votes.push(v);
         return v;
       },
+      count: async ({
+        where,
+      }: {
+        where: {
+          needId?: string;
+          userId?: string;
+          deviceHash?: string;
+          createdAt?: { gte?: Date };
+        };
+      }) =>
+        votes.filter((v) => {
+          if (where.needId && v.needId !== where.needId) return false;
+          if (where.userId && v.userId !== where.userId) return false;
+          if (where.deviceHash && v.deviceHash !== where.deviceHash) return false;
+          if (where.createdAt?.gte && (v.createdAt ?? new Date(0)) < where.createdAt.gte) return false;
+          return true;
+        }).length,
       delete: async ({ where }: { where: { id: string } }) => {
         const i = votes.findIndex((v) => v.id === where.id);
         if (i >= 0) votes.splice(i, 1);
@@ -171,5 +188,69 @@ describe("VoteService 投票（F07）", () => {
     const res = await service.cancel("u1", "n1");
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.value.voteCount).toBe(0);
+  });
+});
+
+describe("反刷票前置校验（F22）", () => {
+  let ctx: ReturnType<typeof makeDb>;
+  let service: VoteService;
+
+  beforeEach(() => {
+    ctx = makeDb();
+    service = new VoteService(ctx.db as never);
+    ctx.needs.set("n1", { id: "n1", status: NeedStatus.COLLECTING, voteCount: 0, voteThreshold: 100 });
+  });
+
+  it("注册不足 10 分钟的账号不能投票", async () => {
+    ctx.users.set("fresh", {
+      id: "fresh",
+      kycStatus: KycStatus.VERIFIED,
+      createdAt: new Date(Date.now() - 60_000),
+    });
+    const res = await service.cast("fresh", "n1");
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("FORBIDDEN");
+    expect(ctx.votes).toHaveLength(0);
+  });
+
+  it("老账号不受冷却期限制", async () => {
+    ctx.users.set("old", {
+      id: "old",
+      kycStatus: KycStatus.VERIFIED,
+      createdAt: new Date(Date.now() - 24 * 3600 * 1000),
+    });
+    const res = await service.cast("old", "n1");
+    expect(res.ok).toBe(true);
+  });
+
+  it("同一设备对同一需求只计一票", async () => {
+    const old = new Date(Date.now() - 24 * 3600 * 1000);
+    ctx.users.set("u1", { id: "u1", kycStatus: KycStatus.VERIFIED, createdAt: old });
+    ctx.users.set("u2", { id: "u2", kycStatus: KycStatus.VERIFIED, createdAt: old });
+
+    const first = await service.cast("u1", "n1", undefined, "device-aaaaaaaa");
+    expect(first.ok).toBe(true);
+
+    const second = await service.cast("u2", "n1", undefined, "device-aaaaaaaa");
+    expect(second.ok).toBe(false);
+    if (!second.ok) expect(second.code).toBe("FORBIDDEN");
+    expect(ctx.votes).toHaveLength(1);
+    expect(ctx.votes[0]?.deviceHash).toBeTruthy();
+  });
+
+  it("1 小时内投票超过 20 次被限流", async () => {
+    const old = new Date(Date.now() - 24 * 3600 * 1000);
+    ctx.users.set("spam", { id: "spam", kycStatus: KycStatus.VERIFIED, createdAt: old });
+    for (let i = 0; i < 20; i += 1) {
+      ctx.votes.push({
+        id: `seed${i}`,
+        needId: `other${i}`,
+        userId: "spam",
+        createdAt: new Date(),
+      });
+    }
+    const res = await service.cast("spam", "n1");
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("RATE_LIMITED");
   });
 });

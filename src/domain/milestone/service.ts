@@ -14,6 +14,11 @@ import {
   createPaymentGateway,
   type PaymentGateway,
 } from "@/infrastructure/payment/gateway";
+import {
+  normalizeDeliverables,
+  parseStoredDeliverables,
+  type Deliverable,
+} from "@/domain/milestone/deliverables";
 
 export const MILESTONE_LIMITS = {
   countMin: 1,
@@ -37,6 +42,7 @@ export interface MilestoneView {
   seq: number;
   title: string;
   deliverable: string;
+  deliverables: Deliverable[];
   releaseRatio: number;
   releaseAmount: string;
   status: MilestoneStatus;
@@ -84,6 +90,7 @@ export class MilestoneService {
         status: true,
         totalAmount: true,
         proposalId: true,
+        need: { select: { mode: true } },
         proposal: { select: { builderId: true, quote: true } },
         _count: { select: { milestones: true } },
       },
@@ -145,9 +152,13 @@ export class MilestoneService {
     }
 
     // 金额以中标报价为基数（托管总额与报价的差额在结算时退回支持者），
-    // 按比例取整，最后一个节点承接余数，保证合计等于报价
+    // 按比例取整，最后一个节点承接余数，保证合计等于报价。
+    // F30：无偿认领（OPEN）没有资金，报价为 0，仍允许按比例拆分节点（金额全为 0）。
     const base = project.proposal.quote;
-    if (base <= 0n) {
+    if (base < 0n) {
+      return err("中标报价不合法，无法拆分里程碑", DomainError.INVALID_STATE);
+    }
+    if (base === 0n && project.need?.mode !== "OPEN") {
       return err("中标报价不合法，无法拆分里程碑", DomainError.INVALID_STATE);
     }
 
@@ -191,11 +202,12 @@ export class MilestoneService {
     return ok({ count: items.length });
   }
 
-  /** 提交节点交付物（F14）。 */
+  /** 提交节点交付物（F14 / F25）。 */
   async submit(
     actorId: string,
     milestoneId: string,
     note: string,
+    deliverables?: unknown,
   ): Promise<Result<{ status: MilestoneStatus }>> {
     const milestone = await this.db.milestone.findUnique({
       where: { id: milestoneId },
@@ -229,6 +241,9 @@ export class MilestoneService {
       return err("交付说明不得超过 2000 字", DomainError.VALIDATION);
     }
 
+    const normalized = normalizeDeliverables(deliverables);
+    if (!normalized.ok) return err(normalized.error, DomainError.VALIDATION);
+
     await this.db.$transaction(async (tx) => {
       await tx.milestone.update({
         where: { id: milestoneId },
@@ -236,6 +251,10 @@ export class MilestoneService {
           status: MilestoneStatus.SUBMITTED,
           submittedAt: new Date(),
           deliverable: note?.trim() || undefined,
+          deliverables:
+            normalized.value.length > 0
+              ? (normalized.value as unknown as Prisma.InputJsonValue)
+              : undefined,
         },
       });
 
@@ -336,70 +355,84 @@ export class MilestoneService {
     let gatewayRef: string | null = null;
     const refunds: RefundReceipt[] = [];
 
-    try {
-      gatewayRef = (
-        await this.gateway.release({
-          amount: milestone.releaseAmount,
-          reference: `payout:${milestoneId}`,
-        })
-      ).ref;
+    // F30：无偿认领的节点金额为 0，没有真实资金划转，跳过外部通道调用。
+    const zeroAmount = milestone.releaseAmount === 0n;
 
-      if (isFinal) {
-        const quote = milestone.project.proposal.quote;
-        const leftover =
-          milestone.project.totalAmount > quote ? milestone.project.totalAmount - quote : 0n;
-        if (leftover > 0n) {
-          const pledges = await this.db.pledge.findMany({
-            where: {
-              needId: milestone.project.needId,
-              status: { in: [PledgeStatus.FROZEN, PledgeStatus.LOCKED] },
-            },
-            select: { id: true, amount: true },
-          });
-          const totalPledged = pledges.reduce((sum, p) => sum + p.amount, 0n);
-          let allocated = 0n;
-          for (let i = 0; i < pledges.length; i += 1) {
-            const pledge = pledges[i];
-            if (!pledge) continue;
-            const isLast = i === pledges.length - 1;
-            const share = isLast ? leftover - allocated : (leftover * pledge.amount) / totalPledged;
-            if (share <= 0n) continue;
-            const receipt = await this.gateway.refund({
-              amount: share,
-              reference: `settle:${pledge.id}`,
+    if (!zeroAmount) {
+      try {
+        gatewayRef = (
+          await this.gateway.release({
+            amount: milestone.releaseAmount,
+            reference: `payout:${milestoneId}`,
+          })
+        ).ref;
+
+        if (isFinal) {
+          const quote = milestone.project.proposal.quote;
+          const leftover =
+            milestone.project.totalAmount > quote ? milestone.project.totalAmount - quote : 0n;
+          if (leftover > 0n) {
+            const pledges = await this.db.pledge.findMany({
+              where: {
+                needId: milestone.project.needId,
+                status: { in: [PledgeStatus.FROZEN, PledgeStatus.LOCKED] },
+              },
+              select: { id: true, amount: true },
             });
-            refunds.push({ pledgeId: pledge.id, ref: receipt.ref });
-            allocated += share;
+            const totalPledged = pledges.reduce((sum, p) => sum + p.amount, 0n);
+            let allocated = 0n;
+            for (let i = 0; i < pledges.length; i += 1) {
+              const pledge = pledges[i];
+              if (!pledge) continue;
+              const isLast = i === pledges.length - 1;
+              const share = isLast ? leftover - allocated : (leftover * pledge.amount) / totalPledged;
+              if (share <= 0n) continue;
+              const receipt = await this.gateway.refund({
+                amount: share,
+                reference: `settle:${pledge.id}`,
+              });
+              refunds.push({ pledgeId: pledge.id, ref: receipt.ref });
+              allocated += share;
+            }
           }
         }
+      } catch {
+        // 外部通道调用失败：回滚认领，节点保持待验收，便于原样重试
+        await this.db.milestone.updateMany({
+          where: { id: milestoneId, status: MilestoneStatus.ACCEPTED },
+          data: { status: MilestoneStatus.SUBMITTED, acceptedAt: null },
+        });
+        await writeAudit({
+          action: "PAYOUT",
+          actorId,
+          target: `milestone:${milestoneId}`,
+          detail: { event: "PAYOUT_GATEWAY_FAILED" },
+        });
+        return err("资金通道调用失败，请稍后重试", DomainError.SERVICE_UNAVAILABLE);
       }
-    } catch {
-      // 外部通道调用失败：回滚认领，节点保持待验收，便于原样重试
-      await this.db.milestone.updateMany({
-        where: { id: milestoneId, status: MilestoneStatus.ACCEPTED },
-        data: { status: MilestoneStatus.SUBMITTED, acceptedAt: null },
-      });
-      await writeAudit({
-        action: "PAYOUT",
-        actorId,
-        target: `milestone:${milestoneId}`,
-        detail: { event: "PAYOUT_GATEWAY_FAILED" },
-      });
-      return err("资金通道调用失败，请稍后重试", DomainError.SERVICE_UNAVAILABLE);
     }
 
     let result: { payoutId: string; refunded: bigint; completed: boolean };
     try {
       result = await this.db.$transaction(async (tx) => {
-        const payoutId = await releaseMilestoneInTx(tx, {
-          projectId: milestone.projectId,
-          milestoneId,
-          needId: milestone.project.needId,
-          payeeId: milestone.project.proposal.builderId,
-          amount: milestone.releaseAmount,
-          gatewayRef,
-          provider: this.gateway.provider,
-        });
+        let payoutId = "";
+        if (zeroAmount) {
+          // 零金额节点：只推进节点状态，不写账本、不生成 Payout（无资金事实）
+          await tx.milestone.update({
+            where: { id: milestoneId },
+            data: { status: MilestoneStatus.RELEASED },
+          });
+        } else {
+          payoutId = await releaseMilestoneInTx(tx, {
+            projectId: milestone.projectId,
+            milestoneId,
+            needId: milestone.project.needId,
+            payeeId: milestone.project.proposal.builderId,
+            amount: milestone.releaseAmount,
+            gatewayRef,
+            provider: this.gateway.provider,
+          });
+        }
 
         const left = await tx.milestone.count({
           where: { projectId: milestone.projectId, status: { not: MilestoneStatus.RELEASED } },
@@ -527,6 +560,7 @@ export class MilestoneService {
             seq: true,
             title: true,
             deliverable: true,
+            deliverables: true,
             releaseRatio: true,
             releaseAmount: true,
             status: true,
@@ -555,6 +589,7 @@ export class MilestoneService {
         seq: m.seq,
         title: m.title,
         deliverable: m.deliverable,
+        deliverables: parseStoredDeliverables(m.deliverables),
         releaseRatio: m.releaseRatio,
         releaseAmount: m.releaseAmount.toString(),
         status: m.status,

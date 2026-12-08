@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { NEED_TEMPLATES, applyTemplate } from "@/domain/need/templates";
 
 const DESC_MIN = 30;
 
@@ -47,9 +48,27 @@ export function NewNeedForm() {
   const [message, setMessage] = useState("");
   const [attachments, setAttachments] = useState<{ url: string; name: string }[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [templateId, setTemplateId] = useState<string | null>(null);
+  const [checklist, setChecklist] = useState<readonly string[]>([]);
 
   function update(key: keyof typeof form, value: string) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  /** F21：套用模板只做预填，用户仍可逐字段修改。 */
+  function useTemplate(id: string) {
+    const prefill = applyTemplate(id);
+    if (!prefill) return;
+    setTemplateId(id);
+    setChecklist(prefill.checklist);
+    setMode(prefill.mode as NeedMode);
+    setForm((prev) => ({
+      ...prev,
+      title: prev.title.trim() ? prev.title : prefill.titleExample,
+      description: prefill.description,
+      expectedForm: prefill.expectedForm,
+      targetAudience: prefill.targetAudience,
+    }));
   }
 
   async function uploadFiles(files: FileList | null) {
@@ -168,6 +187,31 @@ export function NewNeedForm() {
       </div>
 
       <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm font-medium text-slate-700">用模板起草</span>
+          <span className="text-xs text-slate-400">套用后可直接改，不会覆盖已填标题</span>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {NEED_TEMPLATES.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => useTemplate(t.id)}
+              className={
+                "rounded-full border px-3 py-1.5 text-xs transition " +
+                (templateId === t.id
+                  ? "border-slate-900 bg-slate-900 text-white"
+                  : "border-slate-300 text-slate-700 hover:border-slate-900")
+              }
+              title={t.hint}
+            >
+              {t.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
         <label htmlFor="title" className="text-sm font-medium text-slate-700">
           需求标题
         </label>
@@ -197,6 +241,13 @@ export function NewNeedForm() {
         <p className="mt-1 text-xs text-slate-400">
           至少 {DESC_MIN} 字（当前 {form.description.trim().length} 字）
         </p>
+        {checklist.length > 0 && (
+          <ul className="mt-2 space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+            {checklist.map((item) => (
+              <li key={item}>· 发布前确认：{item}</li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
