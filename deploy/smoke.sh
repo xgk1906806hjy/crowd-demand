@@ -305,6 +305,23 @@ IDLE2=$(body_of "$resp" | json_get '.data.idleDaysLeft')
 resp=$(api "$JAR_A" POST "/api/needs/$NEED2_ID/status" '{"to":"IN_PROGRESS","reason":"冒烟测试：手动进入对接中"}')
 assert_ok "发起者手动标记对接中" "$resp"
 
+# ---------- 6.2 需求线索分类（F29 v1.0） ----------
+resp=$(api "$JAR_B" GET /api/clues/top)
+assert_ok "需求热榜可用" "$resp"
+HAS_COUNTS=$(body_of "$resp" | grep -c '"counts"' || true)
+[ "${HAS_COUNTS:-0}" -ge 1 ] && ok "热榜返回分类计数" || bad "热榜缺少分类计数"
+
+resp=$(api "$JAR_B" GET "/api/clues/top?category=TECH&limit=5")
+assert_ok "热榜按技术类筛选" "$resp"
+
+resp=$(api "$JAR_B" GET "/api/clues/top?category=DAILY&limit=5")
+assert_ok "热榜按大众类筛选" "$resp"
+
+# 非法分类不应 500（按「全部」处理或忽略）
+resp=$(api "$JAR_B" GET "/api/clues/top?category=banana")
+CODE=$(code_of "$resp")
+[ "$CODE" = "200" ] && ok "非法分类不报错（HTTP 200）" || bad "非法分类处理异常（HTTP $CODE）"
+
 # ---------- 7. 结果核对 ----------
 resp=$(api "$JAR_B" GET /api/reputation/me)
 assert_ok "读取应征者信誉分" "$resp"
