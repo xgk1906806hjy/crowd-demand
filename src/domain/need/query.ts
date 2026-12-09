@@ -5,7 +5,15 @@ import {
   NEED_STATUS_LABEL,
   isOpenForProposals,
   isPubliclyVisible,
+  isAutoClosable,
 } from "@/domain/need/state-machine";
+import {
+  sweepIdleNeeds,
+  idleDaysLeft,
+  autoCloseAt,
+  NEED_MAX_IDLE_DAYS,
+} from "@/domain/need/expiry";
+import { buildRequesterActions, type NeedActionView } from "@/domain/need/actions";
 
 /** 榜单排序口径（F08 / F34）：按应征热度、发布时间、截止时间。 */
 export const NEED_SORTS = ["hot", "latest", "deadline"] as const;
@@ -54,6 +62,10 @@ export interface NeedListItemView {
   proposalCount: number;
   deadline: string | null;
   publishedAt: string | null;
+  /** 最后一次生命周期变化时间（F35） */
+  lastActivityAt: string;
+  /** 距自动关闭还剩几天；非活跃状态为 null */
+  idleDaysLeft: number | null;
   requesterName: string;
 }
 
@@ -66,6 +78,11 @@ export interface NeedDetailView extends NeedListItemView {
   commitmentAcceptedAt: string | null;
   createdAt: string;
   requesterId: string;
+  /** 展示有效期：最长展示天数与自动关闭时间（F35） */
+  maxIdleDays: number;
+  autoCloseAt: string | null;
+  /** 发起者当前可执行的生命周期动作（服务端按状态机算好，UI 只渲染） */
+  actions: NeedActionView[];
   statusLogs: Array<{
     id: string;
     fromStatus: NeedStatus | null;
@@ -95,6 +112,7 @@ function toListItem(n: {
   budgetNote: string | null;
   deadline: Date | null;
   publishedAt: Date | null;
+  lastActivityAt: Date;
   requester: { nickname: string | null };
   _count: { proposals: number };
 }): NeedListItemView {
@@ -108,6 +126,8 @@ function toListItem(n: {
     proposalCount: n._count.proposals,
     deadline: n.deadline?.toISOString() ?? null,
     publishedAt: n.publishedAt?.toISOString() ?? null,
+    lastActivityAt: n.lastActivityAt.toISOString(),
+    idleDaysLeft: isAutoClosable(n.status) ? idleDaysLeft(n.lastActivityAt) : null,
     // 昵称脱敏由 F01 未设置昵称时回退，不暴露手机号
     requesterName: n.requester.nickname ?? "匿名用户",
   };
@@ -145,6 +165,9 @@ export class NeedQueryService {
       ];
     }
 
+    // 兜底扫描：把已到期但还没被 cron 关闭的需求收口，列表不会长期挂着僵尸需求
+    await sweepIdleNeeds({ db: this.db });
+
     const [rows, total] = await Promise.all([
       this.db.need.findMany({
         where,
@@ -159,6 +182,7 @@ export class NeedQueryService {
           budgetNote: true,
           deadline: true,
           publishedAt: true,
+          lastActivityAt: true,
           requester: { select: { nickname: true } },
           _count: { select: { proposals: true } },
         },
@@ -177,6 +201,9 @@ export class NeedQueryService {
 
   /** 需求详情（F05）。草稿仅发起者可见。 */
   async detail(needId: string, viewerId?: string | null): Promise<Result<NeedDetailView>> {
+    // 兜底扫描：详情页看到的状态必须是最新（到期需求此刻就该是「已关闭」）
+    await sweepIdleNeeds({ db: this.db });
+
     const need = await this.db.need.findUnique({
       where: { id: needId },
       select: {
@@ -191,6 +218,7 @@ export class NeedQueryService {
         commitmentAcceptedAt: true,
         deadline: true,
         publishedAt: true,
+        lastActivityAt: true,
         createdAt: true,
         requesterId: true,
         requester: { select: { nickname: true } },
@@ -237,6 +265,11 @@ export class NeedQueryService {
       commitmentAcceptedAt: need.commitmentAcceptedAt?.toISOString() ?? null,
       createdAt: need.createdAt.toISOString(),
       requesterId: need.requesterId,
+      maxIdleDays: NEED_MAX_IDLE_DAYS,
+      autoCloseAt: isAutoClosable(need.status)
+        ? autoCloseAt(need.lastActivityAt).toISOString()
+        : null,
+      actions: isRequester ? buildRequesterActions(need.status) : [],
       statusLogs: need.statusLogs.map((l) => ({
         id: l.id,
         fromStatus: l.fromStatus,

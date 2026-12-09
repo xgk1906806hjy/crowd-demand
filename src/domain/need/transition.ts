@@ -9,6 +9,8 @@ import { canTransition, NEED_STATUS_LABEL } from "@/domain/need/state-machine";
  * - 用 `updateMany + 状态条件` 做乐观并发控制：并发下只有一方能成功，返回 false 的一方
  *   需要自行降级处理。
  * - 流转成功必须写 `NeedStatusLog`，与状态变更在同一事务内提交。
+ * - 任何流转（含系统自动关闭、重新打开）都会把 `lastActivityAt` 刷新为当前时间，
+ *   这是 F35「30 天展示有效期」的计时起点。
  *
  * 领域服务内部任何改需求状态的动作都必须走这里，禁止散落的 `need.update({ status })`。
  */
@@ -36,7 +38,7 @@ export async function transitionNeedInTx(
 
   const moved = await tx.need.updateMany({
     where: { id: input.needId, status: input.from },
-    data: { status: input.to, ...input.extra },
+    data: { status: input.to, lastActivityAt: new Date(), ...input.extra },
   });
   if (moved.count !== 1) return false;
 

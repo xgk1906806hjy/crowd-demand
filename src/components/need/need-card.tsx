@@ -5,6 +5,7 @@ import { daysLeft } from "@/lib/display";
 
 export function NeedCard({ item }: { item: NeedListItemView }) {
   const left = daysLeft(item.deadline);
+  const idle = item.idleDaysLeft;
 
   return (
     <Link
@@ -30,6 +31,11 @@ export function NeedCard({ item }: { item: NeedListItemView }) {
           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-600">
             {item.proposalCount} 份应征
           </span>
+          {idle !== null && idle <= 7 && (
+            <span className={idle <= 3 ? "text-rose-600" : "text-amber-600"}>
+              {idle > 0 ? `${idle} 天后自动关闭` : "即将自动关闭"}
+            </span>
+          )}
         </span>
         <span className="flex items-center gap-3">
           <span>{item.requesterName}</span>

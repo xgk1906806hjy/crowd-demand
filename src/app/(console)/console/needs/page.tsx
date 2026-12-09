@@ -16,6 +16,9 @@ interface MineItem {
   budgetNote: string | null;
   proposalCount: number;
   publishedAt: string | null;
+  lastActivityAt: string;
+  idleDaysLeft: number | null;
+  maxIdleDays: number;
   createdAt: string;
 }
 
@@ -77,6 +80,13 @@ export default async function MyNeedsPage() {
               <div className="mt-1 text-xs text-slate-500">
                 收到 {item.proposalCount} 份应征
                 {item.budgetNote ? ` · ${item.budgetNote.slice(0, 40)}` : ""}
+              </div>
+              <div className="mt-1 text-xs text-slate-400">
+                {item.idleDaysLeft === null
+                  ? item.status === "CLOSED"
+                    ? "已关闭，可在详情页重新打开"
+                    : "不参与自动关闭"
+                  : `连续 ${item.maxIdleDays} 天无状态变化将自动关闭 · 还剩 ${Math.max(item.idleDaysLeft, 0)} 天`}
               </div>
             </div>
             <span className="shrink-0 text-sm text-slate-400">→</span>

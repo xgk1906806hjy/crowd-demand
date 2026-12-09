@@ -1,11 +1,14 @@
 import { NeedStatus } from "@prisma/client";
 
 /**
- * 需求生命周期状态机（F06 / F34）—— 全项目唯一的流转真相来源。
+ * 需求生命周期状态机（F06 / F34 / F35）—— 全项目唯一的流转真相来源。
  *
  * v0.9 回归需求本身：不再区分无偿 / 众筹 / 悬赏，只有一条主线：
  *   草稿 → 征集中 → 对接中 → 已完成
- *                ↘ 已关闭 ↗
+ *                ↘ 已关闭 ↗（发起者可自行重新打开）
+ *
+ * v1.0（F35）：已关闭不再是终态——发起者可以重新打开回到「征集中」，
+ * 重新打开会刷新 30 天展示有效期。
  *
  * 资金相关状态（PLEDGING / BIDDING / ACCEPTING / FAILED / REFUNDED）仅为
  * 历史数据兼容保留，不再产生新流转，展示层统一映射为当前语义。
@@ -17,7 +20,8 @@ export const NEED_TRANSITIONS: Readonly<Record<NeedStatus, readonly NeedStatus[]
   [NeedStatus.COLLECTING]: [NeedStatus.IN_PROGRESS, NeedStatus.CLOSED],
   [NeedStatus.IN_PROGRESS]: [NeedStatus.COMPLETED, NeedStatus.CLOSED],
   [NeedStatus.COMPLETED]: [],
-  [NeedStatus.CLOSED]: [],
+  // 已关闭可重新打开：回到征集中，展示有效期重新起算（F35）
+  [NeedStatus.CLOSED]: [NeedStatus.COLLECTING],
   // 以下为历史状态：只读，不再流转
   [NeedStatus.PLEDGING]: [],
   [NeedStatus.BIDDING]: [],
@@ -61,7 +65,7 @@ export function canTransition(from: NeedStatus, to: NeedStatus): boolean {
   return NEED_TRANSITIONS[from].includes(to);
 }
 
-/** 终态：不可再流转。 */
+/** 终态：不可再流转（已完成 + 五个历史状态）。已关闭可重新打开，不算终态。 */
 export function isTerminal(status: NeedStatus): boolean {
   return NEED_TRANSITIONS[status].length === 0;
 }
@@ -74,6 +78,25 @@ export function isPubliclyVisible(status: NeedStatus): boolean {
 /** 是否可提交应征方案：仅征集中。 */
 export function isOpenForProposals(status: NeedStatus): boolean {
   return status === NeedStatus.COLLECTING;
+}
+
+/**
+ * 会被「30 天无变化自动关闭」波及的状态（F35）。
+ * 草稿本来就不对外展示，已完成是终态，两者都不参与自动关闭。
+ */
+export const AUTO_CLOSABLE_STATUSES: readonly NeedStatus[] = [
+  NeedStatus.COLLECTING,
+  NeedStatus.IN_PROGRESS,
+];
+
+/** 该状态是否参与自动关闭。 */
+export function isAutoClosable(status: NeedStatus): boolean {
+  return AUTO_CLOSABLE_STATUSES.includes(status);
+}
+
+/** 是否可由发起者重新打开（仅「已关闭」）。 */
+export function isReopenable(status: NeedStatus): boolean {
+  return canTransition(status, NeedStatus.COLLECTING);
 }
 
 /** 平台进行中状态集合（列表默认展示口径）。 */

@@ -150,6 +150,9 @@ model Need {
   /// 期望完成时间 / 征集截止
   deadline       DateTime?
   publishedAt    DateTime?
+  /// 最后一次生命周期变化时间（F35）：每次状态流转刷新；
+  /// 连续 NEED_MAX_IDLE_DAYS（30）天无变化的需求由系统自动关闭
+  lastActivityAt DateTime   @default(now())
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
 
@@ -157,6 +160,7 @@ model Need {
   proposals  Proposal[]
 
   @@index([status, publishedAt])
+  @@index([status, lastActivityAt]) // 自动关闭扫描用
   @@index([requesterId])
 }
 

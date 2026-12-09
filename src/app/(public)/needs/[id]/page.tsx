@@ -88,17 +88,22 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
           </div>
 
           <div className="flex flex-col items-end gap-2">
-            {need.viewer.isRequester &&
-              (need.status === "DRAFT" ||
-                need.status === "COLLECTING" ||
-                need.status === "IN_PROGRESS") && (
-                <NeedActions
-                  needId={need.id}
-                  status={need.status as "DRAFT" | "COLLECTING" | "IN_PROGRESS"}
-                />
-              )}
+            {need.viewer.isRequester && <NeedActions needId={need.id} actions={need.actions} />}
           </div>
         </div>
+
+        {need.autoCloseAt && (
+          <p className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+            展示有效期：连续 {need.maxIdleDays} 天没有状态变化将自动关闭。
+            {need.idleDaysLeft !== null && (
+              <span className={need.idleDaysLeft <= 3 ? "font-medium text-rose-600" : ""}>
+                {" "}
+                当前还剩 {Math.max(need.idleDaysLeft, 0)} 天（{displayDate(need.autoCloseAt)} 到期）。
+              </span>
+            )}
+            <span className="text-slate-400"> 状态每变化一次，有效期重新计算为 {need.maxIdleDays} 天。</span>
+          </p>
+        )}
 
         <div className="mt-6 grid grid-cols-2 gap-4 rounded-xl bg-slate-50 p-4 text-sm md:grid-cols-3">
           <div>

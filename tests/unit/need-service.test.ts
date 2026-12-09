@@ -11,7 +11,10 @@ function makeDb() {
   const users = new Map<string, MemUser>();
   const needs = new Map<string, MemNeed>();
   const logs: Array<Record<string, unknown>> = [];
+  const cronStates = new Map<string, { key: string; lastRunAt: Date }>();
   let nid = 0;
+  /** 置为 true 时模拟并发：updateMany 条件更新全部失败 */
+  const ctx = { conflict: false };
 
   const db = {
     user: {
@@ -53,13 +56,27 @@ function makeDb() {
         where: { id: string; status?: NeedStatus };
         data: Record<string, unknown>;
       }) => {
+        if (ctx.conflict) return { count: 0 };
         const n = needs.get(where.id);
         if (!n) return { count: 0 };
         if (where.status && n.status !== where.status) return { count: 0 };
         Object.assign(n, data);
         return { count: 1 };
       },
-      findMany: async () => [...needs.values()],
+      findMany: async ({
+        where,
+      }: {
+        where?: { status?: { in?: NeedStatus[] }; lastActivityAt?: { lte?: Date } };
+      } = {}) =>
+        [...needs.values()].filter((n) => {
+          if (where?.status?.in && !where.status.in.includes(n.status)) return false;
+          const lte = where?.lastActivityAt?.lte;
+          if (lte) {
+            const at = n.lastActivityAt;
+            if (!(at instanceof Date) || at.getTime() > lte.getTime()) return false;
+          }
+          return true;
+        }),
       count: async () => needs.size,
     },
     needStatusLog: {
@@ -69,13 +86,29 @@ function makeDb() {
         return l;
       },
     },
+    cronState: {
+      findUnique: async ({ where }: { where: { key: string } }) => cronStates.get(where.key) ?? null,
+      upsert: async ({
+        where,
+        update,
+        create,
+      }: {
+        where: { key: string };
+        update: { lastRunAt: Date };
+        create: { key: string; lastRunAt: Date };
+      }) => {
+        const row = { key: where.key, lastRunAt: update.lastRunAt ?? create.lastRunAt };
+        cronStates.set(where.key, row);
+        return row;
+      },
+    },
     $transaction: async (arg: unknown) =>
       typeof arg === "function"
         ? (arg as (tx: unknown) => Promise<unknown>)(db)
         : Promise.all(arg as Promise<unknown>[]),
   };
 
-  return { db, users, needs, logs };
+  return { db, users, needs, logs, cronStates, ctx };
 }
 
 const validInput = {
@@ -261,10 +294,10 @@ describe("NeedService 状态流转（F06 / F34）", () => {
     if (res.ok) expect(res.value.status).toBe(NeedStatus.CLOSED);
   });
 
-  it("发起者不能直接把自己的需求改成对接中（必须通过选定应征）", async () => {
-    const res = await service.transition("u1", needId(), NeedStatus.IN_PROGRESS);
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.code).toBe("FORBIDDEN");
+  it("发起者可自行把征集中需求标记为对接中（不必通过选定应征）", async () => {
+    const res = await service.transition("u1", needId(), NeedStatus.IN_PROGRESS, "已私下约好");
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.value.status).toBe(NeedStatus.IN_PROGRESS);
   });
 
   it("发起者不能操作他人需求", async () => {
@@ -311,5 +344,101 @@ describe("NeedService 状态流转（F06 / F34）", () => {
     const res = await service.transition("op", needId(), NeedStatus.IN_PROGRESS);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe("INVALID_STATE");
+  });
+
+  it("并发流转时条件更新失败返回 CONFLICT，不覆盖他人结果", async () => {
+    ctx.ctx.conflict = true;
+    const res = await service.transition("u1", needId(), NeedStatus.CLOSED);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("CONFLICT");
+    expect(ctx.needs.get(needId())!.status).toBe(NeedStatus.COLLECTING);
+  });
+});
+
+describe("NeedService 展示有效期（F35）", () => {
+  let ctx: ReturnType<typeof makeDb>;
+  let service: NeedService;
+
+  beforeEach(async () => {
+    ctx = makeDb();
+    service = new NeedService(ctx.db as never);
+    ctx.users.set("u1", { id: "u1", roles: [UserRole.REQUESTER], kycStatus: KycStatus.VERIFIED });
+    const created = await service.create("u1", validInput);
+    if (!created.ok) throw new Error("seed need failed");
+    ctx.needs.set(created.value.id, {
+      ...ctx.needs.get(created.value.id)!,
+      requesterId: "u1",
+    });
+  });
+
+  const needId = () => [...ctx.needs.keys()][0]!;
+
+  it("发布时写入 lastActivityAt", async () => {
+    expect(ctx.needs.get(needId())!.lastActivityAt).toBeInstanceOf(Date);
+  });
+
+  it("每次流转都把展示有效期重新起算（lastActivityAt 刷新）", async () => {
+    const need = ctx.needs.get(needId())!;
+    need.lastActivityAt = new Date(Date.now() - 20 * 24 * 3600 * 1000);
+    const before = (need.lastActivityAt as Date).getTime();
+
+    const res = await service.transition("u1", needId(), NeedStatus.CLOSED, "先关掉");
+    expect(res.ok).toBe(true);
+    expect((ctx.needs.get(needId())!.lastActivityAt as Date).getTime()).toBeGreaterThan(before);
+  });
+
+  it("已关闭的需求可由发起者重新打开，并刷新计时", async () => {
+    const closed = await service.transition("u1", needId(), NeedStatus.CLOSED, "不做了");
+    expect(closed.ok).toBe(true);
+
+    // 模拟关闭后过了很久（已关闭状态不参与自动关闭，不会被系统再动）
+    ctx.needs.get(needId())!.lastActivityAt = new Date(Date.now() - 40 * 24 * 3600 * 1000);
+
+    const reopened = await service.transition("u1", needId(), NeedStatus.COLLECTING, "继续征集");
+    expect(reopened.ok).toBe(true);
+    if (reopened.ok) expect(reopened.value.status).toBe(NeedStatus.COLLECTING);
+
+    const after = ctx.needs.get(needId())!;
+    expect(after.status).toBe(NeedStatus.COLLECTING);
+    // 重新打开后 30 天展示有效期从此刻起算
+    expect(Date.now() - (after.lastActivityAt as Date).getTime()).toBeLessThan(5_000);
+    // 流转日志里能看到「已关闭 → 征集中」
+    expect(ctx.logs.some((l) => l.fromStatus === NeedStatus.CLOSED && l.toStatus === NeedStatus.COLLECTING)).toBe(
+      true,
+    );
+  });
+
+  it("他人不能重新打开别人的需求", async () => {
+    ctx.users.set("u2", { id: "u2", roles: [UserRole.REQUESTER], kycStatus: KycStatus.VERIFIED });
+    await service.transition("u1", needId(), NeedStatus.CLOSED);
+    const res = await service.transition("u2", needId(), NeedStatus.COLLECTING);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("FORBIDDEN");
+  });
+
+  it("已完成的需求不能重新打开", async () => {
+    ctx.needs.get(needId())!.status = NeedStatus.COMPLETED;
+    const res = await service.transition("u1", needId(), NeedStatus.COLLECTING);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("INVALID_STATE");
+  });
+
+  it("流转前先做到期兜底扫描：过期需求先被系统关闭，不会因为这次操作被续命", async () => {
+    const need = ctx.needs.get(needId())!;
+    need.lastActivityAt = new Date(Date.now() - 31 * 24 * 3600 * 1000);
+
+    // 发起者此时点「关闭」：兜底扫描先把需求按自动关闭收口，随后这次操作因状态已变被拒
+    const res = await service.transition("u1", needId(), NeedStatus.CLOSED);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("INVALID_STATE");
+
+    const after = ctx.needs.get(needId())!;
+    expect(after.status).toBe(NeedStatus.CLOSED);
+
+    const autoLog = ctx.logs.find((l) => String(l.reason ?? "").includes("系统自动关闭"));
+    expect(autoLog).toBeDefined();
+    expect(autoLog!.actorId).toBeNull();
+    // 自动关闭同样刷新计时
+    expect(Date.now() - (after.lastActivityAt as Date).getTime()).toBeLessThan(5_000);
   });
 });

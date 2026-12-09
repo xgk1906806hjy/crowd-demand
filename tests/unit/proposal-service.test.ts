@@ -33,6 +33,8 @@ function makeDb() {
     },
     need: {
       findUnique: async ({ where }: { where: { id: string } }) => needs.get(where.id) ?? null,
+      // F35 到期兜底扫描：测试数据均未到期，直接返回空
+      findMany: async () => [],
       updateMany: async ({
         where,
         data,
@@ -99,6 +101,13 @@ function makeDb() {
     },
     needStatusLog: {
       create: async ({ data }: { data: Record<string, unknown> }) => ({ id: "l1", ...data }),
+    },
+    cronState: {
+      findUnique: async () => null,
+      upsert: async ({ where, update }: { where: { key: string }; update: { lastRunAt: Date } }) => ({
+        key: where.key,
+        lastRunAt: update.lastRunAt,
+      }),
     },
     $transaction: async (arg: unknown) =>
       typeof arg === "function"

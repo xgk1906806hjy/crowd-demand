@@ -266,6 +266,45 @@ FINAL_STATUS=$(body_of "$resp" | json_get '.data.status')
 resp=$(api "$JAR_A" POST "/api/needs/$NEED_ID/status" '{"to":"CLOSED"}')
 assert_code "终态不可再流转" "$resp" 409
 
+# ---------- 6.1 展示有效期与重新打开（F35） ----------
+resp=$(api "$JAR_A" POST /api/needs "{
+  \"title\":\"冒烟测试需求-重开 $RUN\",
+  \"description\":\"这是一条用于验证关闭与重新打开链路的需求，同时验证展示有效期在每次状态变化后重新起算为三十天。\",
+  \"budgetNote\":\"预算 500 元\",
+  \"commitmentAccepted\":true
+}")
+assert_ok "发布第二条需求" "$resp"
+NEED2_ID=$(body_of "$resp" | json_get '.data.id')
+[ -n "$NEED2_ID" ] && ok "第二条需求已创建" || { bad "第二条需求创建失败"; exit 1; }
+
+resp=$(api "$JAR_A" GET "/api/needs/$NEED2_ID")
+IDLE=$(body_of "$resp" | json_get '.data.idleDaysLeft')
+AUTO_AT=$(body_of "$resp" | json_get '.data.autoCloseAt')
+[ "$IDLE" = "30" ] && ok "展示有效期为 30 天" || bad "展示有效期异常：$IDLE"
+[ -n "$AUTO_AT" ] && ok "详情返回自动关闭时间" || bad "缺少自动关闭时间"
+
+resp=$(api "$JAR_A" POST "/api/needs/$NEED2_ID/status" '{"to":"CLOSED","reason":"冒烟测试：关闭"}')
+assert_ok "发起者关闭需求" "$resp"
+
+resp=$(api "$JAR_B" POST "/api/needs/$NEED2_ID/status" '{"to":"COLLECTING","reason":"越权重开"}')
+assert_code "他人不能重新打开" "$resp" 403
+
+resp=$(api "$JAR_A" POST "/api/needs/$NEED2_ID/status" '{"to":"IN_PROGRESS","reason":"越级"}')
+assert_code "已关闭不能跳级到对接中" "$resp" 409
+
+resp=$(api "$JAR_A" POST "/api/needs/$NEED2_ID/status" '{"to":"COLLECTING","reason":"冒烟测试：重新打开"}')
+assert_ok "发起者重新打开需求" "$resp"
+REOPEN_STATUS=$(body_of "$resp" | json_get '.data.status')
+[ "$REOPEN_STATUS" = "COLLECTING" ] && ok "重新打开后回到「征集中」" || bad "重新打开状态异常：$REOPEN_STATUS"
+
+resp=$(api "$JAR_A" GET "/api/needs/$NEED2_ID")
+IDLE2=$(body_of "$resp" | json_get '.data.idleDaysLeft')
+[ "$IDLE2" = "30" ] && ok "重新打开后有效期回到 30 天" || bad "重新打开后有效期异常：$IDLE2"
+
+# 发起者可直接把征集中需求标记为对接中（不必通过选定应征）
+resp=$(api "$JAR_A" POST "/api/needs/$NEED2_ID/status" '{"to":"IN_PROGRESS","reason":"冒烟测试：手动进入对接中"}')
+assert_ok "发起者手动标记对接中" "$resp"
+
 # ---------- 7. 结果核对 ----------
 resp=$(api "$JAR_B" GET /api/reputation/me)
 assert_ok "读取应征者信誉分" "$resp"

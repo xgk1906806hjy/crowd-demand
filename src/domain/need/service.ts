@@ -2,7 +2,9 @@ import { KycStatus, NeedStatus, UserRole } from "@prisma/client";
 import { prisma } from "@/infrastructure/prisma/client";
 import { writeAudit } from "@/domain/shared/audit";
 import { ok, err, DomainError, type Result } from "@/domain/shared/result";
-import { canTransition, NEED_STATUS_LABEL } from "@/domain/need/state-machine";
+import { canTransition, NEED_STATUS_LABEL, isAutoClosable } from "@/domain/need/state-machine";
+import { transitionNeedInTx } from "@/domain/need/transition";
+import { sweepIdleNeeds, idleDaysLeft, NEED_MAX_IDLE_DAYS } from "@/domain/need/expiry";
 import { COMMITMENT_VERSION } from "@/domain/need/commitment";
 import { validateAttachments } from "@/lib/uploads";
 
@@ -36,13 +38,6 @@ export interface NeedCreatedView {
   status: NeedStatus;
   publishedAt: Date | null;
 }
-
-/** 发起者（非运营）允许自己触发的流转：发布、关闭、标记完成。 */
-const REQUESTER_TRANSITIONS: Partial<Record<NeedStatus, NeedStatus[]>> = {
-  [NeedStatus.DRAFT]: [NeedStatus.COLLECTING],
-  [NeedStatus.COLLECTING]: [NeedStatus.CLOSED],
-  [NeedStatus.IN_PROGRESS]: [NeedStatus.COMPLETED, NeedStatus.CLOSED],
-};
 
 function textLength(s: string): number {
   return Array.from(s.trim()).length;
@@ -135,6 +130,8 @@ export class NeedService {
         commitmentVersion: input.commitmentAccepted ? COMMITMENT_VERSION : null,
         deadline,
         publishedAt: publish ? now : null,
+        // F35：发布即视为一次生命周期变化，展示有效期从此刻起算
+        lastActivityAt: now,
       },
       select: { id: true, status: true, publishedAt: true },
     });
@@ -175,13 +172,21 @@ export class NeedService {
     });
   }
 
-  /** 状态流转（F06）：所有状态变更唯一入口，必须写 NeedStatusLog。 */
+  /**
+   * 状态流转（F06）：所有状态变更唯一入口，必须写 NeedStatusLog。
+   *
+   * v1.0（F35）：发起者可以自己执行状态机允许的任意流转（含重新打开），
+   * 每次流转都会把 30 天展示有效期重新起算。
+   */
   async transition(
     userId: string,
     needId: string,
     to: NeedStatus,
     reason?: string,
   ): Promise<Result<{ id: string; status: NeedStatus }>> {
+    // 先做一次到期兜底扫描：避免「已过期但还没被 cron 关掉」的需求被这次操作续命
+    await sweepIdleNeeds({ db: this.db });
+
     const need = await this.db.need.findUnique({
       where: { id: needId },
       select: { id: true, status: true, requesterId: true, publishedAt: true },
@@ -204,42 +209,41 @@ export class NeedService {
     }
 
     const isOperator = actor.roles.includes(UserRole.OPERATOR);
-    if (!isOperator) {
-      if (need.requesterId !== userId) {
-        return err("无权操作该需求", DomainError.FORBIDDEN);
-      }
-      const allowed = REQUESTER_TRANSITIONS[need.status] ?? [];
-      if (!allowed.includes(to)) {
-        return err(
-          `当前状态「${NEED_STATUS_LABEL[need.status]}」不支持该操作`,
-          DomainError.FORBIDDEN,
-        );
-      }
+    if (!isOperator && need.requesterId !== userId) {
+      return err("无权操作该需求", DomainError.FORBIDDEN);
     }
 
-    const data: { status: NeedStatus; publishedAt?: Date } = { status: to };
+    const extra: { publishedAt?: Date } = {};
     if (to === NeedStatus.COLLECTING && !need.publishedAt) {
-      data.publishedAt = new Date();
+      extra.publishedAt = new Date();
     }
 
-    await this.db.$transaction([
-      this.db.need.update({ where: { id: needId }, data }),
-      this.db.needStatusLog.create({
-        data: {
-          needId,
-          fromStatus: need.status,
-          toStatus: to,
-          reason: reason?.trim() || null,
-          actorId: userId,
-        },
+    const moved = await this.db.$transaction((tx) =>
+      transitionNeedInTx(tx, {
+        needId,
+        from: need.status,
+        to,
+        reason: reason?.trim() || null,
+        actorId: userId,
+        extra,
       }),
-    ]);
+    );
+    if (!moved) {
+      // 并发下被他人抢先流转：让用户刷新后看到最新状态
+      return err("需求状态已变化，请刷新后重试", DomainError.CONFLICT);
+    }
 
     await writeAudit({
       action: "NEED",
       actorId: userId,
       target: `need:${needId}`,
-      detail: { event: "NEED_TRANSITION", from: need.status, to },
+      detail: {
+        event: to === NeedStatus.COLLECTING && need.status === NeedStatus.CLOSED
+          ? "NEED_REOPENED"
+          : "NEED_TRANSITION",
+        from: need.status,
+        to,
+      },
     });
 
     return ok({ id: needId, status: to });
@@ -252,6 +256,8 @@ export class NeedService {
   ): Promise<Result<{ items: Array<Record<string, unknown>>; total: number }>> {
     const page = Math.max(1, options.page ?? 1);
     const pageSize = Math.min(50, Math.max(1, options.pageSize ?? 20));
+
+    await sweepIdleNeeds({ db: this.db });
 
     const where = { requesterId: userId };
     const [rows, total] = await Promise.all([
@@ -266,6 +272,7 @@ export class NeedService {
           status: true,
           budgetNote: true,
           publishedAt: true,
+          lastActivityAt: true,
           createdAt: true,
           _count: { select: { proposals: true } },
         },
@@ -282,6 +289,10 @@ export class NeedService {
         budgetNote: r.budgetNote,
         proposalCount: r._count.proposals,
         publishedAt: r.publishedAt?.toISOString() ?? null,
+        lastActivityAt: r.lastActivityAt.toISOString(),
+        // 距自动关闭还剩几天；非活跃状态（草稿 / 已完成 / 已关闭）为 null
+        idleDaysLeft: isAutoClosable(r.status) ? idleDaysLeft(r.lastActivityAt) : null,
+        maxIdleDays: NEED_MAX_IDLE_DAYS,
         createdAt: r.createdAt.toISOString(),
       })),
       total,

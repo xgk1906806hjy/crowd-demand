@@ -5,13 +5,16 @@ import {
   NEED_STATUS_LABEL,
   ACTIVE_STATUSES,
   NEED_FILTERS,
+  AUTO_CLOSABLE_STATUSES,
   canTransition,
   isTerminal,
   isPubliclyVisible,
   isOpenForProposals,
+  isAutoClosable,
+  isReopenable,
 } from "@/domain/need/state-machine";
 
-describe("需求状态机（F06 / F34）", () => {
+describe("需求状态机（F06 / F34 / F35）", () => {
   it("主流程：草稿 → 征集中 → 对接中 → 已完成", () => {
     expect(canTransition(NeedStatus.DRAFT, NeedStatus.COLLECTING)).toBe(true);
     expect(canTransition(NeedStatus.COLLECTING, NeedStatus.IN_PROGRESS)).toBe(true);
@@ -23,16 +26,34 @@ describe("需求状态机（F06 / F34）", () => {
     expect(canTransition(NeedStatus.IN_PROGRESS, NeedStatus.CLOSED)).toBe(true);
   });
 
+  it("已关闭可由发起者重新打开回到征集中（F35）", () => {
+    expect(canTransition(NeedStatus.CLOSED, NeedStatus.COLLECTING)).toBe(true);
+    expect(isReopenable(NeedStatus.CLOSED)).toBe(true);
+    expect(isReopenable(NeedStatus.COMPLETED)).toBe(false);
+    // 重新打开只能回到征集中，不能跳级
+    expect(canTransition(NeedStatus.CLOSED, NeedStatus.IN_PROGRESS)).toBe(false);
+    expect(canTransition(NeedStatus.CLOSED, NeedStatus.COMPLETED)).toBe(false);
+  });
+
   it("不允许跳过阶段", () => {
     expect(canTransition(NeedStatus.DRAFT, NeedStatus.IN_PROGRESS)).toBe(false);
     expect(canTransition(NeedStatus.COLLECTING, NeedStatus.COMPLETED)).toBe(false);
   });
 
-  it("终态不可再流转", () => {
+  it("已完成是终态，已关闭不再是终态", () => {
     expect(isTerminal(NeedStatus.COMPLETED)).toBe(true);
-    expect(isTerminal(NeedStatus.CLOSED)).toBe(true);
+    expect(isTerminal(NeedStatus.CLOSED)).toBe(false);
     expect(NEED_TRANSITIONS[NeedStatus.COMPLETED]).toHaveLength(0);
-    expect(NEED_TRANSITIONS[NeedStatus.CLOSED]).toHaveLength(0);
+    expect(NEED_TRANSITIONS[NeedStatus.CLOSED]).toEqual([NeedStatus.COLLECTING]);
+  });
+
+  it("只有征集中与对接中参与 30 天自动关闭", () => {
+    expect(AUTO_CLOSABLE_STATUSES).toEqual([NeedStatus.COLLECTING, NeedStatus.IN_PROGRESS]);
+    expect(isAutoClosable(NeedStatus.COLLECTING)).toBe(true);
+    expect(isAutoClosable(NeedStatus.IN_PROGRESS)).toBe(true);
+    expect(isAutoClosable(NeedStatus.DRAFT)).toBe(false);
+    expect(isAutoClosable(NeedStatus.COMPLETED)).toBe(false);
+    expect(isAutoClosable(NeedStatus.CLOSED)).toBe(false);
   });
 
   it("历史状态只读，不再产生任何流转", () => {
@@ -44,6 +65,7 @@ describe("需求状态机（F06 / F34）", () => {
       NeedStatus.REFUNDED,
     ]) {
       expect(NEED_TRANSITIONS[s]).toHaveLength(0);
+      expect(isTerminal(s)).toBe(true);
     }
   });
 

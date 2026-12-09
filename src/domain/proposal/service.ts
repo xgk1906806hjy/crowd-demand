@@ -4,6 +4,7 @@ import { writeAudit } from "@/domain/shared/audit";
 import { ok, err, DomainError, type Result } from "@/domain/shared/result";
 import { NEED_STATUS_LABEL, isOpenForProposals } from "@/domain/need/state-machine";
 import { transitionNeedInTx } from "@/domain/need/transition";
+import { sweepIdleNeeds } from "@/domain/need/expiry";
 import { validateAttachments } from "@/lib/uploads";
 
 export const PROPOSAL_LIMITS = {
@@ -73,6 +74,9 @@ export class ProposalService {
     needId: string,
     input: SubmitProposalInput,
   ): Promise<Result<{ id: string; status: ProposalStatus }>> {
+    // 兜底扫描：已到期需求此刻就该是「已关闭」，不应再接受应征
+    await sweepIdleNeeds({ db: this.db });
+
     const user = await this.db.user.findUnique({
       where: { id: builderId },
       select: { id: true },
@@ -275,6 +279,9 @@ export class ProposalService {
     needId: string,
     proposalId: string,
   ): Promise<Result<{ proposalId: string; status: NeedStatus }>> {
+    // 兜底扫描：到期需求先关闭，避免「过期后仍可选定应征」把计时续上
+    await sweepIdleNeeds({ db: this.db });
+
     const [actor, need] = await Promise.all([
       this.db.user.findUnique({ where: { id: actorId }, select: { id: true, roles: true } }),
       this.db.need.findUnique({

@@ -84,6 +84,7 @@ CREATE TABLE "Need" (
     "commitmentVersion" TEXT,
     "deadline" TIMESTAMP(3),
     "publishedAt" TIMESTAMP(3),
+    "lastActivityAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -289,6 +290,9 @@ CREATE INDEX "VerificationCode_target_purpose_idx" ON "VerificationCode"("target
 
 -- CreateIndex
 CREATE INDEX "Need_status_publishedAt_idx" ON "Need"("status", "publishedAt");
+
+-- CreateIndex
+CREATE INDEX "Need_status_lastActivityAt_idx" ON "Need"("status", "lastActivityAt");
 
 -- CreateIndex
 CREATE INDEX "Need_requesterId_idx" ON "Need"("requesterId");
