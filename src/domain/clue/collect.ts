@@ -4,7 +4,7 @@ import { createClueSources } from "@/infrastructure/clue/factory";
 import { ZH_DEMAND_QUERIES } from "@/infrastructure/clue/shared";
 import type { ClueItem } from "@/infrastructure/clue/types";
 import { refineClues, isClueLlmEnabled } from "./enrich";
-import { authorPseudonym, isLikelyNoise, looksLikeDemand, sanitizeExcerpt } from "./keywords";
+import { authorPseudonym, inferCategory, isLikelyNoise, looksLikeDemand, sanitizeExcerpt } from "./keywords";
 import { listActiveQueries } from "./llm-search";
 import { ClueService, type IngestSummary } from "./service";
 
@@ -139,6 +139,8 @@ export async function collectClues(
       excerpt: sanitizeExcerpt(item.excerpt ?? ""),
       url: item.url,
       authorKey: authorPseudonym(item.sourceKey, item.authorId || item.externalId),
+      // 分类随候选一起入缓冲区，小时聚合按分类合并后再写线索（v1.0）
+      category: item.category ?? inferCategory(`${item.title} ${item.excerpt ?? ""}`),
       mentionedAt:
         item.mentionedAt instanceof Date && !Number.isNaN(item.mentionedAt.getTime())
           ? item.mentionedAt

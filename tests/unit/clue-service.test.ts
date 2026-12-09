@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { ClueStatus } from "@prisma/client";
+import { ClueCategory, ClueStatus } from "@prisma/client";
 import { ClueService } from "@/domain/clue/service";
 import type { ClueItem } from "@/infrastructure/clue/types";
 
@@ -10,6 +10,7 @@ type MemClue = {
   title: string;
   summary: string;
   keywords: string[];
+  category: ClueCategory;
   status: ClueStatus;
   mentionCount: number;
   mentionerCount: number;
@@ -63,7 +64,7 @@ function makeDb() {
     },
     demandClue: {
       async findMany(args?: {
-        where?: { status?: { not?: ClueStatus } };
+        where?: { status?: { not?: ClueStatus }; category?: ClueCategory };
         orderBy?: unknown;
         take?: number;
         include?: { mentions?: { orderBy?: unknown; take?: number } };
@@ -72,6 +73,9 @@ function makeDb() {
         let rows = Array.from(clues.values());
         const not = args?.where?.status?.not;
         if (not) rows = rows.filter((c) => c.status !== not);
+        // 分类过滤（v1.0）：分类 tab 只取该分类下的线索
+        const category = args?.where?.category;
+        if (category) rows = rows.filter((c) => c.category === category);
         // 排序：与 service 的两种 orderBy 对齐
         const ob = JSON.stringify(args?.orderBy ?? "");
         if (ob.includes("mentionerCount")) {
@@ -109,6 +113,16 @@ function makeDb() {
         };
         clues.set(row.id, row);
         return { ...row };
+      },
+      async groupBy({ where }: { by: string[]; where?: { status?: { not?: ClueStatus } }; _count?: object }) {
+        const not = where?.status?.not;
+        const rows = Array.from(clues.values()).filter((c) => (not ? c.status !== not : true));
+        const map = new Map<ClueCategory, number>();
+        for (const c of rows) map.set(c.category, (map.get(c.category) ?? 0) + 1);
+        return Array.from(map.entries()).map(([category, n]) => ({
+          category,
+          _count: { _all: n },
+        }));
       },
       async update({
         where,
@@ -304,5 +318,77 @@ describe("ClueService 采集入库与聚合（F29）", () => {
     const okRes = await service.setSourceEnabled("op1", "mock", false);
     expect(okRes.ok).toBe(true);
     if (okRes.ok) expect(okRes.value.enabled).toBe(false);
+  });
+
+  it("分类入库：显式分类优先，缺失时按规则推断（v1.0）", async () => {
+    await service.ingest([
+      item({ externalId: "t1", title: "求一个能批量转换微信ID的工具", category: "TECH" }),
+      item({
+        externalId: "d1",
+        title: "家里老人总忘吃药，有没有提醒的办法",
+        excerpt: "家里老人总忘吃药，有没有提醒的办法",
+      }),
+    ]);
+    const byKeyword = (kw: string) => Array.from(ctx.clues.values()).find((c) => c.title.includes(kw));
+    expect(byKeyword("微信ID")?.category).toBe(ClueCategory.TECH);
+    // 没给分类时按生活词推断为大众类，不再一律落到「其他」
+    expect(byKeyword("吃药")?.category).toBe(ClueCategory.DAILY);
+  });
+
+  it("热榜与运营列表支持按分类过滤（v1.0）", async () => {
+    await service.ingest([
+      item({ externalId: "t1", title: "求一个能批量转换微信ID的工具", category: "TECH" }),
+      item({ externalId: "d1", title: "家里老人总忘吃药，有没有提醒的办法", category: "DAILY" }),
+      item({ externalId: "o1", title: "小餐馆想找个靠谱的进货渠道", category: "OTHER" }),
+    ]);
+
+    const tech = await service.top(10, ClueCategory.TECH);
+    expect(tech).toHaveLength(1);
+    expect(tech[0]?.category).toBe(ClueCategory.TECH);
+    expect(tech[0]?.categoryLabel).toBe("技术类");
+
+    const daily = await service.listForAdmin(ClueCategory.DAILY);
+    expect(daily).toHaveLength(1);
+    expect(daily[0]?.title).toContain("吃药");
+
+    // 不传分类时返回全部
+    expect(await service.top(10)).toHaveLength(3);
+  });
+
+  it("分类计数只统计未丢弃线索（v1.0）", async () => {
+    await service.ingest([
+      item({ externalId: "t1", title: "求一个能批量转换微信ID的工具", category: "TECH" }),
+      item({ externalId: "t2", title: "有没有免费的 Web 端 PDF 编辑 JS 库", category: "TECH" }),
+      item({ externalId: "d1", title: "家里老人总忘吃药，有没有提醒的办法", category: "DAILY" }),
+    ]);
+
+    const before = await service.categoryCounts();
+    expect(before.TECH).toBe(2);
+    expect(before.DAILY).toBe(1);
+    expect(before.OTHER).toBe(0);
+
+    const tech = await service.top(10, ClueCategory.TECH);
+    await service.review("op1", tech[0]!.id, "DISCARD");
+
+    const after = await service.categoryCounts();
+    expect(after.TECH).toBe(1);
+  });
+
+  it("归在「其他」的线索可被后续更明确的分类修正（v1.0）", async () => {
+    // 首条没有分类，规则也判不出技术/生活 → OTHER
+    await service.ingest([item({ externalId: "a", title: "求一个能批量转换微信ID的工具" })]);
+    expect(Array.from(ctx.clues.values())[0]?.category).toBe(ClueCategory.OTHER);
+
+    // 同一痛点再来一条带明确分类的提及 → 修正为 TECH
+    await service.ingest([
+      item({ externalId: "b", title: "求一个能批量转换微信ID的工具", category: "TECH" }),
+    ]);
+    expect(Array.from(ctx.clues.values())[0]?.category).toBe(ClueCategory.TECH);
+
+    // 已有明确分类后不再被 OTHER 覆盖
+    await service.ingest([
+      item({ externalId: "c", title: "求一个能批量转换微信ID的工具", category: "OTHER" }),
+    ]);
+    expect(Array.from(ctx.clues.values())[0]?.category).toBe(ClueCategory.TECH);
   });
 });

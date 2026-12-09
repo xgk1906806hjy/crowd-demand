@@ -52,6 +52,32 @@ describe("小时聚合：模型输出解析（v0.8）", () => {
     const total = groups.reduce((sum, g) => sum + g.members.length, 0);
     expect(total).toBe(items.length);
   });
+
+  it("聚类解析带分类：非法/缺失时按标题推断（v1.0）", () => {
+    const content = JSON.stringify({
+      clusters: [
+        { canonicalTitle: "批量转换微信ID的工具", category: "TECH", memberIndexes: [0], score: 90 },
+        { canonicalTitle: "老人吃药提醒的办法", category: "乱写的分类", memberIndexes: [1], score: 88 },
+        { canonicalTitle: "小餐馆进货渠道", memberIndexes: [2], score: 86 },
+      ],
+    });
+    const out = parseClusters(content, 3);
+    expect(out[0]!.category).toBe("TECH");
+    // 非法分类 → 规则推断（老人 → 大众类），不写脏值
+    expect(out[1]!.category).toBe("DAILY");
+    // 缺失分类 → 规则推断，两边都不命中归 OTHER
+    expect(out[2]!.category).toBe("OTHER");
+  });
+
+  it("规则聚类的分类取组内多数派（v1.0）", () => {
+    const items = [
+      { ...baseItem("求批量转换微信ID的工具", "a"), category: "TECH" as const },
+      { ...baseItem("求批量转换微信ID的工具", "b"), category: "TECH" as const },
+      { ...baseItem("求批量转换微信ID的工具", "c"), category: "OTHER" as const },
+    ];
+    const groups = clusterByRules(items);
+    expect(groups[0]!.category).toBe("TECH");
+  });
 });
 
 describe("模型检索词解析（v0.8）", () => {

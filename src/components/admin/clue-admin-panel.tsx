@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { ClueSourceView, ClueView } from "@/domain/clue/service";
+import type { ClueCategoryCounts, ClueSourceView, ClueView } from "@/domain/clue/service";
 import { displayDateTime } from "@/lib/display";
 
 const STATUS_TEXT: Record<string, string> = {
@@ -11,26 +11,49 @@ const STATUS_TEXT: Record<string, string> = {
   DISCARDED: "已丢弃",
 };
 
-/** 线索审核面板（F29）：收录/丢弃、来源启停、手动采集。 */
+/** 分类展示名与配色（与热榜页保持一致）。 */
+const CATEGORY_TEXT: Record<string, string> = {
+  TECH: "技术类",
+  DAILY: "大众类",
+  OTHER: "其他",
+};
+
+const CATEGORY_BADGE: Record<string, string> = {
+  TECH: "bg-sky-50 text-sky-700 ring-sky-200",
+  DAILY: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+  OTHER: "bg-slate-100 text-slate-600 ring-slate-200",
+};
+
+const CATEGORY_TABS: Array<{ key: string; label: string }> = [
+  { key: "", label: "全部" },
+  { key: "TECH", label: "技术类" },
+  { key: "DAILY", label: "大众类" },
+  { key: "OTHER", label: "其他" },
+];
+
+/** 线索审核面板（F29）：分类筛选、收录/丢弃、来源启停、手动采集。 */
 export function ClueAdminPanel() {
   const router = useRouter();
   const [items, setItems] = useState<ClueView[]>([]);
   const [sources, setSources] = useState<ClueSourceView[]>([]);
+  const [counts, setCounts] = useState<ClueCategoryCounts>({ TECH: 0, DAILY: 0, OTHER: 0 });
+  const [category, setCategory] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/admin/clues");
+    const res = await fetch(`/api/admin/clues${category ? `?category=${category}` : ""}`);
     const data = await res.json();
     if (res.ok) {
       setItems(data.data.items as ClueView[]);
       setSources(data.data.sources as ClueSourceView[]);
+      setCounts((data.data.counts as ClueCategoryCounts) ?? { TECH: 0, DAILY: 0, OTHER: 0 });
     } else {
       setMessage(data.error ?? "加载失败");
     }
     setLoaded(true);
-  }, []);
+  }, [category]);
 
   useEffect(() => {
     void load();
@@ -89,6 +112,7 @@ export function ClueAdminPanel() {
           <h2 className="text-lg font-semibold">需求线索</h2>
           <p className="mt-1 text-sm text-slate-500">
             共 {items.length} 条。收录后热榜展示徽标；丢弃后热榜隐藏且不再合并新提及。
+            分类由判定模型给出，技术类与大众类分开看，避免一类挤掉另一类。
           </p>
         </div>
         <button
@@ -99,6 +123,35 @@ export function ClueAdminPanel() {
         >
           {busy ? "处理中…" : "立即采集"}
         </button>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {CATEGORY_TABS.map((t) => {
+          const count =
+            t.key === ""
+              ? counts.TECH + counts.DAILY + counts.OTHER
+              : counts[t.key as keyof ClueCategoryCounts] ?? 0;
+          const isActive = t.key === category;
+          return (
+            <button
+              key={t.key || "all"}
+              type="button"
+              disabled={busy}
+              onClick={() => setCategory(t.key)}
+              className={
+                "rounded-full px-3 py-1 text-sm ring-1 transition disabled:opacity-50 " +
+                (isActive
+                  ? "bg-slate-900 text-white ring-slate-900"
+                  : "bg-white text-slate-600 ring-slate-200 hover:ring-slate-400")
+              }
+            >
+              {t.label}
+              <span className={isActive ? "ml-1.5 text-slate-300" : "ml-1.5 text-slate-400"}>
+                {count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {sources.length > 0 && (
@@ -138,6 +191,14 @@ export function ClueAdminPanel() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{item.title}</span>
+                  <span
+                    className={
+                      "rounded-full px-2 py-0.5 text-xs ring-1 " +
+                      (CATEGORY_BADGE[item.category] ?? CATEGORY_BADGE.OTHER)
+                    }
+                  >
+                    {CATEGORY_TEXT[item.category] ?? item.category}
+                  </span>
                   <span
                     className={
                       "rounded-full px-2 py-0.5 text-xs " +

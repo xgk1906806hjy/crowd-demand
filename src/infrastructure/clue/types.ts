@@ -1,3 +1,6 @@
+/** 线索分类（F29 v1.0）：与 Prisma 的 ClueCategory 枚举取值一致，避免基础设施层反向依赖领域枚举。 */
+export type ClueCategoryKey = "TECH" | "DAILY" | "OTHER";
+
 /** F29 采集来源适配器契约：只返回公开信息，不携带任何个人敏感数据。 */
 export interface ClueItem {
   sourceKey: string;
@@ -10,6 +13,8 @@ export interface ClueItem {
   /** 来源侧作者标识，仅用于生成不可逆哈希后丢弃 */
   authorId: string;
   mentionedAt: Date;
+  /** 分类：判定阶段由模型给出，缺省时由规则推断（v1.0） */
+  category?: ClueCategoryKey;
 }
 
 export interface ClueSourceAdapter {

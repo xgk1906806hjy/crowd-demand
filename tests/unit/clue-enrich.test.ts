@@ -103,6 +103,72 @@ describe("refineClues 大模型整合（F29 v0.4）", () => {
     expect(res.items[0]!.url).toBe("https://blog.csdn.net/a/1");
   });
 
+  it("分类随判定写入条目：合法值透传，非法值退回规则推断（v1.0）", async () => {
+    llmEnv.LLM_BASE_URL = "https://api.example.com/v1";
+    llmEnv.LLM_API_KEY = "test-key";
+    llmEnv.LLM_MODEL = "test-model";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  items: [
+                    {
+                      index: 0,
+                      isDemand: true,
+                      category: "TECH",
+                      score: 92,
+                      reason: "缺自动排班工具",
+                      title: "小店自动排班工具",
+                    },
+                    {
+                      index: 1,
+                      isDemand: true,
+                      category: "banana",
+                      score: 90,
+                      reason: "缺老人吃药提醒的办法",
+                      title: "老人吃药提醒",
+                    },
+                  ],
+                }),
+              },
+            },
+          ],
+        }),
+      }),
+    );
+
+    const res = await refineClues([
+      {
+        sourceKey: "csdn",
+        externalId: "a",
+        title: "求推荐一款自动排班软件",
+        excerpt: "小店排班太麻烦，求一个能自动排班并通知员工的工具",
+        url: "https://e.com/a",
+        authorId: "u1",
+        mentionedAt: new Date(),
+      },
+      {
+        sourceKey: "csdn",
+        externalId: "b",
+        title: "家里老人总忘吃药",
+        excerpt: "家里老人总忘吃药，有没有提醒的办法",
+        url: "https://e.com/b",
+        authorId: "u2",
+        mentionedAt: new Date(),
+      },
+    ]);
+
+    expect(res.items).toHaveLength(2);
+    expect(res.items[0]!.category).toBe("TECH");
+    // 非法分类不写库，按标题/摘要规则推断 → 大众类
+    expect(res.items[1]!.category).toBe("DAILY");
+  });
+
   it("模型接口失败时降级为规则判定：只保留有需求句式、非推介标题的条目", async () => {
     llmEnv.LLM_BASE_URL = "https://api.example.com/v1";
     llmEnv.LLM_API_KEY = "test-key";

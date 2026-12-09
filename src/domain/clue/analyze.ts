@@ -1,9 +1,11 @@
 import { prisma } from "@/infrastructure/prisma/client";
 import { env } from "@/lib/env";
-import type { ClueItem } from "@/infrastructure/clue/types";
+import type { ClueCategoryKey, ClueItem } from "@/infrastructure/clue/types";
 import { callLlm, isClueLlmEnabled } from "./enrich";
-import { extractKeywords, isSamePain } from "./keywords";
+import { extractKeywords, inferCategory, isSamePain } from "./keywords";
 import { ClueService, type IngestSummary } from "./service";
+
+const CATEGORY_KEYS: readonly ClueCategoryKey[] = ["TECH", "DAILY", "OTHER"];
 
 export interface HourlySummary {
   ran: boolean;
@@ -22,36 +24,53 @@ export interface HourlySummary {
 }
 
 /**
- * 小时聚合分析提示词（F29 v0.8）。
- * 与单轮判定不同，这里面对的是「同一小时内的多条候选」，核心任务是**跨条合并去重**，
+ * 小时聚合分析提示词（F29 v1.0）。
+ * 与单轮判定不同，这里面对的是「同一小时内多条候选」，核心任务是**跨条合并去重**，
  * 再按重复度与价值挑出真正值得展示的需求。
+ *
+ * v1.0 的两处关键改动：
+ * 1. 先把「需求」的定义说清楚——想要什么 / 想干什么 / 遇到什么问题想解决，不限于软件工具；
+ * 2. 每条需求组必须打分类（TECH / DAILY / OTHER），并明确要求不得因为「不像技术需求」而丢弃大众类，
+ *    否则模型会习惯性地把生活类候选当噪声过滤掉，分类形同虚设。
  */
 const CLUSTER_PROMPT = [
-  "你在做需求综述。输入是过去一小时从多个公开渠道采集到的候选条目（已脱敏），同一件事可能被不同人用不同措辞说了很多遍。",
+  "你在做需求综述。输入是过去一小时从多个公开渠道（技术社区、问答、论坛、社媒、生活服务、本地圈）采集到的候选条目（已脱敏），同一件事可能被不同人用不同措辞说了很多遍。",
+  "",
+  "先明确「需求」的定义：需求 = 有人明确表达「我想要什么」「我想干什么」「我遇到了什么问题想解决」。",
+  "它不一定是个软件或工具，也可以是服务、办法、资源、渠道、流程。",
   "",
   "任务分两步：",
-  "第一步，只保留符合「作者本人说：我缺一个可复用的产品/工具/软件/服务」的条目；",
-  "盘点/清单/排行榜、资讯与发布、自研自荐、教程/源码解析、报错与实现求助、学习资料、作业考试、招聘面经、情绪观点、软件具体操作提问，一律不算。",
+  "第一步，只保留符合上述定义、且是作者本人诉求的条目；",
+  "盘点/清单/排行榜、资讯与发布、自研自荐、教程/源码解析、报错与实现求助、学习资料、作业考试、招聘面经、纯情绪发泄、软件具体操作提问，一律不算。",
   "第二步，把讲同一件事的条目合并成一组，按「重复条数」从多到少排列，挑出最有价值的需求。",
   "",
+  "分类要求（每条组都必须给）：",
+  "- TECH：技术类，技术难题/技术问题/技术方案与工具需求，主体是开发者或技术团队；",
+  "- DAILY：大众类，日常生活、消费、办事、健康、教育、家庭、出行、宠物、住房等大众常见问题与需求，主体是普通人；",
+  "- OTHER：其他，确有明确诉求但不属于上两类（经营、行业服务、组织协作、公益等）。",
+  "重要：不要因为「不像技术需求」就把大众类条目丢掉。生活类的具体诉求同样要输出，并且标 DAILY。",
+  "",
   "合并规则：",
-  "- 同一工具品类 + 同一用途 = 同一组（例如「批量转微信 ID 的工具」「把 wxid 转成微信号的软件」属同一组）；",
+  "- 同一工具品类/同一件事 + 同一用途 = 同一组（例如「批量转微信 ID 的工具」「把 wxid 转成微信号的软件」属同一组）；",
   "- 只品类相同、用途不同（绘图 vs 建模）不要合并；",
+  "- 不同分类的条目不要合并成一组；",
   "- 一条候选只能归入一组，归入最先匹配的那组。",
   "",
   "每组输出：",
-  "- canonicalTitle：规范化中文标题，≤30 字，说清「要什么工具、做什么用」，去掉营销词与 emoji；",
+  "- canonicalTitle：规范化中文标题，≤30 字，说清「要什么、做什么用」，去掉营销词与 emoji；",
+  "- category：TECH / DAILY / OTHER；",
   "- memberIndexes：该组包含的输入 index 数组，必须来自输入；",
   "- score：0-100，综合重复度与需求清晰度的价值分；",
   "- reason：≤20 字，说明这批人在缺什么。",
   "",
   "只输出真正有意义的需求组；无意义、孤立且价值低的条目不要输出。",
   "输出严格 JSON：",
-  '{"clusters":[{"canonicalTitle":"批量转换微信ID的工具","memberIndexes":[2,7,11],"score":88,"reason":"多人缺批量转wxid的软件"}]}',
+  '{"clusters":[{"canonicalTitle":"批量转换微信ID的工具","category":"TECH","memberIndexes":[2,7,11],"score":88,"reason":"多人缺批量转wxid的软件"}]}',
 ].join("\n");
 
 interface RawCluster {
   canonicalTitle?: unknown;
+  category?: unknown;
   memberIndexes?: unknown;
   score?: unknown;
   reason?: unknown;
@@ -66,6 +85,8 @@ export interface ParsedCluster {
   members: number[];
   score: number;
   reason: string;
+  /** 分类：模型给出，非法/缺失时按标题规则推断（v1.0） */
+  category: ClueCategoryKey;
 }
 
 /** 纯解析：模型输出 → 合法聚类（index 去重、越界丢弃、标题去空）。便于单测。 */
@@ -105,9 +126,16 @@ export function parseClusters(content: string, maxIndex: number): ParsedCluster[
       members,
       score: Number.isFinite(score) ? Math.min(Math.max(score, 0), 100) : 0,
       reason: String(item.reason ?? "").trim().slice(0, 60),
+      category: normalizeClusterCategory(item.category, title),
     });
   }
   return out;
+}
+
+function normalizeClusterCategory(raw: unknown, title: string): ClueCategoryKey {
+  const value = String(raw ?? "").trim().toUpperCase();
+  if ((CATEGORY_KEYS as readonly string[]).includes(value)) return value as ClueCategoryKey;
+  return inferCategory(title);
 }
 
 /** 规则兜底：无模型时按标题指纹/关键词相似度聚类，保证小时任务仍能产出。 */
@@ -126,8 +154,28 @@ export function clusterByRules(items: ClueItem[]): ParsedCluster[] {
       members: g.members,
       score: g.members.length >= 2 ? 80 : 0,
       reason: "",
+      // 组内已有分类时取出现最多的那个，否则按标题推断
+      category: majorityCategory(g.members.map((i) => items[i]?.category)) ?? inferCategory(g.title),
     }))
     .sort((a, b) => b.members.length - a.members.length);
+}
+
+/** 取一组分类里的多数派（忽略未分类）。 */
+function majorityCategory(values: Array<ClueCategoryKey | undefined>): ClueCategoryKey | undefined {
+  const counts = new Map<ClueCategoryKey, number>();
+  for (const v of values) {
+    if (!v) continue;
+    counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  let best: ClueCategoryKey | undefined;
+  let max = 0;
+  for (const [k, n] of counts) {
+    if (n > max) {
+      best = k;
+      max = n;
+    }
+  }
+  return best;
 }
 
 /**
@@ -198,6 +246,7 @@ export async function analyzeHourly(
     url: row.url,
     authorId: row.authorKey,
     mentionedAt: row.mentionedAt,
+    category: row.category ?? undefined,
   }));
 
   let clusters: ParsedCluster[];
@@ -239,8 +288,13 @@ export async function analyzeHourly(
   const summary: IngestSummary = { fetched: 0, created: 0, merged: 0, skipped: 0 };
   for (const cluster of accepted) {
     const members = cluster.members.map((i) => items[i]).filter((v): v is ClueItem => Boolean(v));
-    // 组内统一用规范化标题 → ingest 的标题指纹/关键词聚合会把它们并成同一条线索
-    const batch: ClueItem[] = members.map((item) => ({ ...item, title: cluster.title }));
+    // 组内统一用规范化标题 → ingest 的标题指纹/关键词聚合会把它们并成同一条线索；
+    // 分类以组为单位覆盖（同一组可能来自不同分类的单条判定，以聚类结果为准）
+    const batch: ClueItem[] = members.map((item) => ({
+      ...item,
+      title: cluster.title,
+      category: cluster.category ?? item.category,
+    }));
     const r = await service.ingest(batch, { requireDemandSignal: false });
     if (r.ok) {
       summary.fetched += r.value.fetched;

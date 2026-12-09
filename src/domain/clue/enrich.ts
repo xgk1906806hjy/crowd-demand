@@ -1,6 +1,15 @@
 import { env } from "@/lib/env";
-import type { ClueItem } from "@/infrastructure/clue/types";
-import { isPromotionalTitle, looksLikeDemand, sanitizeExcerpt } from "./keywords";
+import type { ClueCategoryKey, ClueItem } from "@/infrastructure/clue/types";
+import { inferCategory, isPromotionalTitle, looksLikeDemand, sanitizeExcerpt } from "./keywords";
+
+const CATEGORY_KEYS: readonly ClueCategoryKey[] = ["TECH", "DAILY", "OTHER"];
+
+/** 归一模型给的分类：非法值/缺失一律退回规则推断，避免脏值写库。 */
+function normalizeCategory(raw: unknown, item: ClueItem): ClueCategoryKey {
+  const value = String(raw ?? "").trim().toUpperCase();
+  if ((CATEGORY_KEYS as readonly string[]).includes(value)) return value as ClueCategoryKey;
+  return inferCategory(`${item.title} ${item.excerpt ?? ""}`);
+}
 
 /**
  * 单批条数（v0.7）。
@@ -68,24 +77,37 @@ interface LlmVerdict {
   score?: number;
   /** 判为需求时的自证说明：缺什么、用来干什么（v0.7） */
   reason?: string;
+  /** 分类：TECH / DAILY / OTHER（v1.0） */
+  category?: string;
 }
 
 /**
- * 判定提示词（v0.7）。
- * 相比 v0.6 的三处强化：
+ * 判定提示词（v1.0）。
+ *
+ * v0.7 把「需求」窄化成「缺一个可复用的软件/工具」，配合技术社区的来源，
+ * 导致热榜清一色技术需求，大众常见问题（办事、健康、教育、家庭、消费）基本进不来。
+ * v1.0 先给「需求」下明确定义——想要什么 / 想干什么 / 遇到什么问题想解决，
+ * 不限于软件工具；再要求逐条给出分类，技术类与大众类都保留。
+ *
+ * 其余强化沿用 v0.7：
  * 1. 先跑「非需求黑名单」，命中即否，避免模型被「求/推荐」字眼带偏；
- * 2. 判为需求必须给 reason 自证（缺什么、做什么用），说不出理由就等于不是需求；
+ * 2. 判为需求必须给 reason 自证，说不出理由就等于不是需求；
  * 3. 输出 score，供本地做阈值兜底，把拿不准的样本挡在榜单外。
  */
 const SYSTEM_PROMPT = [
-  "你是需求线索审核员。输入是一批来自技术社区/问答区/论坛的候选条目（已脱敏）。",
+  "你是需求线索审核员。输入是一批从公开渠道（技术社区、问答、论坛、社媒、生活服务、本地圈）采集到的候选条目（已脱敏）。",
   "",
-  "对每一条，判断「作者本人是否在说：我缺一个可复用的产品/工具/软件/服务」。",
+  "先记住「需求」的定义：",
+  "需求 = 有人明确表达「我想要什么」「我想干什么」「我遇到了什么问题想解决」。",
+  "它不一定是个软件或工具，也可以是服务、办法、资源、渠道、流程，甚至一个愿意帮忙的人。",
+  "判断的唯一标准是：有没有一个具体的人，想要一个具体的东西或结果。",
+  "",
+  "对每一条，判断「作者本人是否在表达一个真实需求」。",
   "",
   "判 YES 必须同时满足三条：",
   "1) 是作者自己的诉求，不是转述、报道、评测别人；",
-  "2) 缺的是一个可复用的东西（工具/软件/服务/功能方案），不是一次性代码帮助或信息；",
-  "3) 能说清「拿它做什么」。",
+  "2) 说清了想要什么 / 想干什么 / 想解决什么，不是空泛感慨；",
+  "3) 这个诉求是可以被满足的（给个东西、给个办法、给个服务、给个渠道），不是一次性事实查询（今天几号、这个报错怎么改）。",
   "",
   "出现下列任一情况一律判 NO（即使标题含「求」「求助」「推荐」「有没有」「痛点」）：",
   "- 盘点/清单/合集/排行榜/年度总结（XX 工具 Top10、必备软件清单、亲测六款、好用工具合集）；",
@@ -96,20 +118,33 @@ const SYSTEM_PROMPT = [
   "- 找学习资料（书、课程、视频、题解、认证、论文）；",
   "- 学生作业、考试题、课设、毕设、代做代写；",
   "- 招聘、内推、简历、面经；",
-  "- 个人情绪、生活琐事、与产品无关的观点争论；",
+  "- 纯情绪发泄、立场争论，没有任何具体诉求；",
   "- 只问某个软件「怎么用」的具体操作问题。",
   "",
   "判定顺序：先查 NO 黑名单，命中即 NO；未命中再核对 YES 三条，缺一条即 NO；拿不准判 NO。",
   "",
-  "例外（避免误杀）：标题本身已是「求推荐/有没有/想找 + 具体工具品类」（App、软件、SDK、插件、引擎、框架、工具、服务），",
-  "品类明确且不属于书/课程/资料/作业/招聘时，即使没写使用场景也判 YES，reason 写「缺XX类工具」。",
+  "特别注意：不要因为「不是技术需求」就判 NO。",
+  "生活、办事、消费、健康、教育、家庭、出行、宠物、住房、老人小孩相关的具体诉求，同样是需求，必须保留。",
+  "例：「老人不会用手机挂号，每次都得请假陪着去」→ YES，DAILY（缺帮老人挂号的代办方式）；",
+  "「孩子学校要求做手抄报，每次都要熬夜画」→ YES，DAILY（缺模板或代画服务）。",
+  "",
+  "分类 category（三选一）：",
+  "- TECH：技术类——技术难题、技术问题、技术方案/工具/组件/接口/框架需求，主体是开发者、技术团队、技术爱好者；",
+  "- DAILY：大众类——日常生活、消费、办事、健康、教育、家庭、出行、宠物、住房、邻里等大众经常遇到的问题与需求，主体是普通人；",
+  "- OTHER：其他——不属于上两类但确有明确诉求（企业经营、行业服务、组织协作、公益等）。",
+  "分类看「谁要、要来解决什么」，不看措辞里有没有技术词。",
+  "",
+  "例外（避免误杀）：标题本身已是「求推荐/有没有/想找 + 具体品类」（工具、软件、服务、店铺、师傅、渠道等），",
+  "品类明确且不属于书/课程/资料/作业/招聘时，即使没写使用场景也判 YES，reason 写「缺XX类…」。",
   "",
   "判 YES 时必须写 reason（不超过 20 字，说明缺的是什么、用来干什么）。写不出 reason 说明它不是需求，改判 NO。",
   "score 为 0-100 的置信分：证据充分 85-100，基本确定 75-84，有疑问则低于 75。",
   "",
   "参考示例：",
-  "- 「求Wxid转微信号批量转换工具」→ YES，score 92，reason「缺批量转微信ID的工具」，title「求批量转换微信ID的工具」",
-  "- 「有没有免费的 Web 端 PDF 编辑 JS 库」→ YES，score 88，reason「缺免费Web PDF编辑库」",
+  "- 「求Wxid转微信号批量转换工具」→ YES，TECH，92，「缺批量转微信ID的工具」",
+  "- 「有没有免费的 Web 端 PDF 编辑 JS 库」→ YES，TECH，88，「缺免费Web PDF编辑库」",
+  "- 「家里老人总忘吃药，有没有提醒的办法」→ YES，DAILY，90，「缺老人吃药提醒的办法」",
+  "- 「小区附近哪里能修电动车」→ YES，DAILY，85，「缺附近修电动车的店」",
   "- 「MAC 软件推荐，日常工作办公实用软件」→ NO（推介清单）",
   "- 「收藏！这份必备免费软件清单」→ NO（清单）",
   "- 「TRAE Work 实战帮征文 | 获奖名单公示」→ NO（活动公示）",
@@ -119,8 +154,8 @@ const SYSTEM_PROMPT = [
   "",
   "必须覆盖输入中的每一个 index，一条不漏：判 NO 的也要输出 {\"index\":n,\"isDemand\":false}，不要省略、不要合并。",
   "输出严格 JSON，不要代码块以外的解释：",
-  '{"items":[{"index":0,"isDemand":true,"score":92,"reason":"缺XX工具，用于YY","title":"中文标题≤30字"},{"index":1,"isDemand":false}]}',
-  "isDemand=false 的条目只给 index 与 isDemand，不要 title/reason/score。",
+  '{"items":[{"index":0,"isDemand":true,"category":"TECH","score":92,"reason":"缺XX工具，用于YY","title":"中文标题≤30字"},{"index":1,"isDemand":false}]}',
+  "isDemand=false 的条目只给 index 与 isDemand，不要 title/reason/score/category。",
 ].join("\n");
 
 function parseVerdicts(content: string): LlmVerdict[] {
@@ -330,7 +365,7 @@ async function refineBatch(
       // 改走规则兜底——有需求句式且不是推介标题才保留。
       if (!verdict) {
         if (looksLikeDemand(item.title) && !isPromotionalTitle(item.title)) {
-          kept.push(item);
+          kept.push({ ...item, category: inferCategory(`${item.title} ${item.excerpt ?? ""}`) });
         } else {
           dropped++;
         }
@@ -352,7 +387,8 @@ async function refineBatch(
         return;
       }
       const title = (verdict.title ?? "").trim().slice(0, 120);
-      kept.push(title ? { ...item, title } : item);
+      const category = normalizeCategory(verdict.category, item);
+      kept.push({ ...(title ? { ...item, title } : item), category });
     });
 
     // 英文原文标题补一次翻译，保证中文站热榜可读
@@ -370,9 +406,12 @@ async function refineBatch(
     const message = e instanceof Error ? e.message : String(e);
     console.warn(`[clue] 大模型整合失败，该批降级规则判定：${message}`);
     // 降级不再整批放行：只保留有需求句式、且不是推介/盘点标题的条目，避免模型故障时噪声灌进榜单
-    const fallback = batch.filter(
-      (item) => looksLikeDemand(`${item.title} ${item.excerpt ?? ""}`) && !isPromotionalTitle(item.title),
-    );
+    const fallback = batch
+      .filter(
+        (item) =>
+          looksLikeDemand(`${item.title} ${item.excerpt ?? ""}`) && !isPromotionalTitle(item.title),
+      )
+      .map((item) => ({ ...item, category: inferCategory(`${item.title} ${item.excerpt ?? ""}`) }));
     return { kept: fallback, dropped: batch.length - fallback.length };
   }
 }

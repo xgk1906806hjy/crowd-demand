@@ -1,4 +1,4 @@
-import { ClueStatus } from "@prisma/client";
+import { ClueCategory, ClueStatus, type Prisma } from "@prisma/client";
 import { prisma } from "@/infrastructure/prisma/client";
 import { writeAudit } from "@/domain/shared/audit";
 import { ok, err, DomainError, type Result } from "@/domain/shared/result";
@@ -6,10 +6,31 @@ import type { ClueItem } from "@/infrastructure/clue/types";
 import {
   authorPseudonym,
   extractKeywords,
+  inferCategory,
   isSamePain,
   looksLikeDemand,
   sanitizeExcerpt,
 } from "./keywords";
+
+/** 分类展示名（v1.0）：技术类 / 大众类 / 其他。 */
+export const CLUE_CATEGORY_LABEL: Record<ClueCategory, string> = {
+  [ClueCategory.TECH]: "技术类",
+  [ClueCategory.DAILY]: "大众类",
+  [ClueCategory.OTHER]: "其他",
+};
+
+/** 全部分类的固定顺序，供前端 tab 与统计使用。 */
+export const CLUE_CATEGORIES: readonly ClueCategory[] = [
+  ClueCategory.TECH,
+  ClueCategory.DAILY,
+  ClueCategory.OTHER,
+];
+
+/** 把外部传入的分类参数收敛为合法枚举，非法值当作「不筛选」。 */
+export function parseClueCategory(raw: unknown): ClueCategory | undefined {
+  const value = String(raw ?? "").trim().toUpperCase();
+  return (CLUE_CATEGORIES as readonly string[]).includes(value) ? (value as ClueCategory) : undefined;
+}
 
 const SOURCE_NAMES: Record<string, string> = {
   csdn: "CSDN",
@@ -37,6 +58,9 @@ export interface ClueView {
   id: string;
   title: string;
   summary: string;
+  /** 分类：TECH 技术类 / DAILY 大众类 / OTHER 其他（v1.0） */
+  category: ClueCategory;
+  categoryLabel: string;
   status: ClueStatus;
   mentionCount: number;
   mentionerCount: number;
@@ -45,6 +69,9 @@ export interface ClueView {
   /** 最近提及的来源样本（≤3 个渠道，含原文链接） */
   sources: Array<{ sourceKey: string; name: string; url: string }>;
 }
+
+/** 各分类的线索条数（不含已丢弃），供前端 tab 显示数量。 */
+export type ClueCategoryCounts = Record<ClueCategory, number>;
 
 /**
  * 需求线索服务（F29）。
@@ -101,9 +128,10 @@ export class ClueService {
       }
 
       const keywords = extractKeywords(title);
+      const category = (item.category ?? inferCategory(`${title} ${excerpt}`)) as ClueCategory;
       const candidates = await this.db.demandClue.findMany({
         where: { status: { not: ClueStatus.DISCARDED } },
-        select: { id: true, title: true, keywords: true, lastSeenAt: true },
+        select: { id: true, title: true, keywords: true, category: true, lastSeenAt: true },
         orderBy: { lastSeenAt: "desc" },
         take: 300,
       });
@@ -135,6 +163,11 @@ export class ClueService {
               data: {
                 mentionCount: { increment: 1 },
                 ...(mentionedAt > match.lastSeenAt ? { lastSeenAt: mentionedAt } : {}),
+                // 旧线索被归到「其他」时，允许后续更明确的分类修正它；
+                // 已有明确分类则不覆盖，避免同一线索在分类间来回跳
+                ...(match.category === ClueCategory.OTHER && category !== ClueCategory.OTHER
+                  ? { category }
+                  : {}),
               },
             });
           } else {
@@ -143,6 +176,7 @@ export class ClueService {
                 title,
                 summary: excerpt || title,
                 keywords,
+                category,
                 mentionCount: 1,
                 firstSeenAt: mentionedAt,
                 lastSeenAt: mentionedAt,
@@ -190,53 +224,52 @@ export class ClueService {
     return ok(summary);
   }
 
-  /** 公开需求热榜：按提及人数 > 提及次数 > 最近提及时间排序。 */
-  async top(limit = 20): Promise<ClueView[]> {
+  /** 公开需求热榜：按提及人数 > 提及次数 > 最近提及时间排序；可按分类过滤（v1.0）。 */
+  async top(limit = 20, category?: ClueCategory): Promise<ClueView[]> {
     const clues = await this.db.demandClue.findMany({
-      where: { status: { not: ClueStatus.DISCARDED } },
+      where: {
+        status: { not: ClueStatus.DISCARDED },
+        ...(category ? { category } : {}),
+      },
       orderBy: [{ mentionerCount: "desc" }, { mentionCount: "desc" }, { lastSeenAt: "desc" }],
       take: Math.min(Math.max(limit, 1), 50),
       include: { mentions: { orderBy: { mentionedAt: "desc" }, take: 6 } },
     });
-    const sourceRows = await this.db.demandSource.findMany();
-    const names = new Map(sourceRows.map((s) => [s.key, s.name]));
-
-    return clues.map((c) => {
-      const seen = new Set<string>();
-      const samples: ClueView["sources"] = [];
-      for (const m of c.mentions) {
-        if (seen.has(m.sourceKey)) continue;
-        seen.add(m.sourceKey);
-        samples.push({
-          sourceKey: m.sourceKey,
-          name: names.get(m.sourceKey) ?? m.sourceKey,
-          url: m.url,
-        });
-        if (samples.length >= 3) break;
-      }
-      return {
-        id: c.id,
-        title: c.title,
-        summary: c.summary,
-        status: c.status,
-        mentionCount: c.mentionCount,
-        mentionerCount: c.mentionerCount,
-        firstSeenAt: c.firstSeenAt.toISOString(),
-        lastSeenAt: c.lastSeenAt.toISOString(),
-        sources: samples,
-      };
-    });
+    return this.toViews(clues);
   }
 
-  /** 运营列表：全部线索（含已丢弃），最近提及优先。 */
-  async listForAdmin(): Promise<ClueView[]> {
+  /** 各分类条数（不含已丢弃），用于前端 tab 上的数量。 */
+  async categoryCounts(): Promise<ClueCategoryCounts> {
+    const rows = await this.db.demandClue.groupBy({
+      by: ["category"],
+      where: { status: { not: ClueStatus.DISCARDED } },
+      _count: { _all: true },
+    });
+    const counts = { TECH: 0, DAILY: 0, OTHER: 0 } as ClueCategoryCounts;
+    for (const row of rows) counts[row.category] = row._count._all;
+    return counts;
+  }
+
+  /** 运营列表：全部线索（含已丢弃），最近提及优先；可按分类过滤。 */
+  async listForAdmin(category?: ClueCategory): Promise<ClueView[]> {
     const clues = await this.db.demandClue.findMany({
+      where: category ? { category } : undefined,
       orderBy: { lastSeenAt: "desc" },
       take: 200,
       include: { mentions: { orderBy: { mentionedAt: "desc" }, take: 6 } },
     });
+    return this.toViews(clues);
+  }
+
+  /** 线索行 → 视图：统一拼来源样本与分类展示名，避免 top / listForAdmin 两份映射漂移。 */
+  private async toViews(
+    clues: Array<
+      Prisma.DemandClueGetPayload<{ include: { mentions: true } }>
+    >,
+  ): Promise<ClueView[]> {
     const sourceRows = await this.db.demandSource.findMany();
     const names = new Map(sourceRows.map((s) => [s.key, s.name]));
+
     return clues.map((c) => {
       const seen = new Set<string>();
       const samples: ClueView["sources"] = [];
@@ -254,6 +287,8 @@ export class ClueService {
         id: c.id,
         title: c.title,
         summary: c.summary,
+        category: c.category,
+        categoryLabel: CLUE_CATEGORY_LABEL[c.category] ?? "其他",
         status: c.status,
         mentionCount: c.mentionCount,
         mentionerCount: c.mentionerCount,

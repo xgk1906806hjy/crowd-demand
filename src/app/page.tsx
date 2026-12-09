@@ -91,6 +91,18 @@ export default async function Home() {
                       {idx + 1}
                     </span>
                     <span className="min-w-0 flex-1 truncate text-sm font-medium">{c.title}</span>
+                    <span
+                      className={
+                        "shrink-0 rounded-full px-2 py-0.5 text-xs ring-1 " +
+                        (c.category === "TECH"
+                          ? "bg-sky-50 text-sky-700 ring-sky-200"
+                          : c.category === "DAILY"
+                            ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                            : "bg-slate-100 text-slate-600 ring-slate-200")
+                      }
+                    >
+                      {c.categoryLabel}
+                    </span>
                     {c.status === "FEATURED" && (
                       <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700 ring-1 ring-emerald-200">
                         运营收录

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   authorPseudonym,
   extractKeywords,
+  inferCategory,
   isGenericTitle,
   isSamePain,
   looksLikeDemand,
@@ -187,5 +188,29 @@ describe("推介/盘点标题兜底（v0.6）", () => {
     expect(isPromotionalTitle("寻找Wappalyzer替代工具以显示完整技术栈")).toBe(false);
     expect(isPromotionalTitle("求推荐类似 Worktile 的项目管理软件")).toBe(false);
     expect(isPromotionalTitle("适用于 macOS 的免费远程控制软件")).toBe(false);
+  });
+});
+
+describe("线索分类规则兜底（v1.0）", () => {
+  it("技术语境判 TECH", () => {
+    expect(inferCategory("求一个能批量转换微信ID的脚本")).toBe("TECH");
+    expect(inferCategory("有没有免费的 Web 端 PDF 编辑 JS 库")).toBe("TECH");
+    expect(inferCategory("Docker 部署后容器内存一直涨，求排查方案")).toBe("TECH");
+  });
+
+  it("大众生活语境判 DAILY", () => {
+    expect(inferCategory("家里老人总忘吃药，有没有提醒的办法")).toBe("DAILY");
+    expect(inferCategory("孩子学校要求做手抄报，每次都要熬夜画")).toBe("DAILY");
+    expect(inferCategory("小区附近哪里能修电动车")).toBe("DAILY");
+    expect(inferCategory("装修报价看不懂，怎么才能不被坑")).toBe("DAILY");
+  });
+
+  it("两边都不命中归 OTHER", () => {
+    expect(inferCategory("小餐馆想找个靠谱的进货渠道")).toBe("OTHER");
+    expect(inferCategory("")).toBe("OTHER");
+  });
+
+  it("生活词优先于技术词：带「软件」的大众需求不会被误判成技术类", () => {
+    expect(inferCategory("想找个记账软件，能记家里开销就行")).toBe("DAILY");
   });
 });

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import type { ClueCategoryKey } from "@/infrastructure/clue/types";
 
 /**
- * F29 线索聚合的纯函数：关键词提取、需求信号识别、相似度匹配、脱敏。
+ * F29 线索聚合的纯函数：关键词提取、需求信号识别、相似度匹配、脱敏、分类。
  * 全部无副作用，便于单测锚定行为。
  */
 
@@ -183,6 +184,28 @@ const PROMO_PATTERNS: RegExp[] = [
 
 export function isPromotionalTitle(title: string): boolean {
   return PROMO_PATTERNS.some((r) => r.test(title));
+}
+
+/**
+ * 线索分类的规则兜底（v1.0）。
+ *
+ * 模型可用时分类以模型为准；模型不可用、或模型没给分类时按词表粗分。
+ * 先判大众类再判技术类：像「给孩子找个辅导班」这种只含生活词的不该被「软件/工具」带偏，
+ * 而真正的技术需求（代码、接口、部署）大众词表命中不了，顺序不会互相干扰。
+ * 两边都不命中归 OTHER（经营、行业服务、组织协作等）。
+ */
+const DAILY_CATEGORY_HINTS =
+  /孩子|小孩|宝宝|带娃|接送|老人|父母|爸妈|家人|家里|看病|医院|挂号|体检|医保|社保|公积金|租房|房东|买房|装修|搬家|快递|外卖|买菜|菜市场|做饭|菜谱|减肥|健身|旅游|出行|打车|宠物|遛狗|学费|辅导|家长|保姆|保洁|维修|缴费|宽带|物业|相亲|结婚|月子|驾考|违章|邻里|社区|小区|超市|二手|记账|点餐|排队|找店/;
+
+const TECH_CATEGORY_HINTS =
+  /代码|编程|开发|程序员|接口|API|数据库|服务器|部署|运维|爬虫|脚本|插件|框架|算法|前端|后端|架构|编译|组件|SDK|Docker|Linux|Git|正则|低代码|中间件|缓存|并发|协议|引擎|模型训练|数据抓取|自动化测试|npm|pip|GitHub|第三方库|组件库|开源库|\bJS\b|\bTS\b/i;
+
+/** 文本 → 分类（纯规则，无副作用）。 */
+export function inferCategory(text: string): ClueCategoryKey {
+  const value = text ?? "";
+  if (DAILY_CATEGORY_HINTS.test(value)) return "DAILY";
+  if (TECH_CATEGORY_HINTS.test(value)) return "TECH";
+  return "OTHER";
 }
 
 /**

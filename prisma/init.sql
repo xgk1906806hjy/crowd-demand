@@ -18,6 +18,7 @@ CREATE TYPE "AuditAction" AS ENUM ('AUTH', 'ROLE', 'KYC', 'NEED', 'PROPOSAL', 'A
 
 -- CreateEnum
 CREATE TYPE "ClueStatus" AS ENUM ('COLLECTED', 'FEATURED', 'DISCARDED');
+CREATE TYPE "ClueCategory" AS ENUM ('TECH', 'DAILY', 'OTHER');
 
 -- CreateTable
 CREATE TABLE "User" (
@@ -167,6 +168,7 @@ CREATE TABLE "DemandClue" (
     "title" TEXT NOT NULL,
     "summary" TEXT NOT NULL,
     "keywords" TEXT[],
+    "category" "ClueCategory" NOT NULL DEFAULT 'OTHER',
     "status" "ClueStatus" NOT NULL DEFAULT 'COLLECTED',
     "mentionCount" INTEGER NOT NULL DEFAULT 0,
     "mentionerCount" INTEGER NOT NULL DEFAULT 0,
@@ -212,6 +214,7 @@ CREATE TABLE "ClueCandidate" (
     "excerpt" TEXT NOT NULL,
     "url" TEXT NOT NULL,
     "authorKey" TEXT NOT NULL,
+    "category" "ClueCategory",
     "mentionedAt" TIMESTAMP(3) NOT NULL,
     "roundId" TEXT NOT NULL,
     "fetchedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -320,6 +323,7 @@ CREATE INDEX "DemandClue_status_mentionerCount_idx" ON "DemandClue"("status", "m
 
 -- CreateIndex
 CREATE INDEX "DemandClue_status_mentionCount_idx" ON "DemandClue"("status", "mentionCount");
+CREATE INDEX "DemandClue_category_status_mentionerCount_idx" ON "DemandClue"("category", "status", "mentionerCount");
 
 -- CreateIndex
 CREATE INDEX "ClueMention_clueId_idx" ON "ClueMention"("clueId");
