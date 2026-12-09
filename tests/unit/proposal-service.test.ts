@@ -15,6 +15,7 @@ type MemProposal = {
   durationDays: number | null;
   pastCases: string | null;
   contact: string | null;
+  attachments: string[];
   status: ProposalStatus;
   createdAt: Date;
 };
@@ -204,6 +205,70 @@ describe("ProposalService 提交应征（F12 / F34）", () => {
     expect(p.quote).toBe(300_000n);
     expect(p.durationDays).toBe(14);
     expect(p.contact).toBe("微信 demo");
+  });
+
+  it("不传附件时落库为空数组", async () => {
+    const res = await service.submit("builder", "n1", validInput);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(ctx.proposals.get(res.value.id)!.attachments).toEqual([]);
+  });
+
+  it("合法附件落库", async () => {
+    const attachments = [
+      "/api/files/fcc7b8a6-7340-45a2-a851-71661382d3cc.jpg",
+      "/api/files/11111111-2222-3333-4444-555555555555.pdf",
+    ];
+    const res = await service.submit("builder", "n1", { ...validInput, attachments });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(ctx.proposals.get(res.value.id)!.attachments).toEqual(attachments);
+  });
+
+  it("附件超过 9 个被拒绝", async () => {
+    const attachments = Array.from(
+      { length: 10 },
+      (_, i) => `/api/files/0000000${i}-2222-3333-4444-555555555555.png`,
+    );
+    const res = await service.submit("builder", "n1", { ...validInput, attachments });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
+  });
+
+  it("外链附件被拒绝", async () => {
+    const res = await service.submit("builder", "n1", {
+      ...validInput,
+      attachments: ["https://evil.example.com/x.png"],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
+  });
+
+  it("javascript 协议附件被拒绝（防存储型 XSS）", async () => {
+    const res = await service.submit("builder", "n1", {
+      ...validInput,
+      attachments: ["javascript:alert(1)"],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
+  });
+
+  it("伪装成站内路径但扩展名不允许的附件被拒绝", async () => {
+    const res = await service.submit("builder", "n1", {
+      ...validInput,
+      attachments: ["/api/files/fcc7b8a6-7340-45a2-a851-71661382d3cc.svg"],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
+  });
+
+  it("路径穿越附件被拒绝", async () => {
+    const res = await service.submit("builder", "n1", {
+      ...validInput,
+      attachments: ["/api/files/../../../etc/passwd.png"],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
   });
 });
 

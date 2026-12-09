@@ -4,6 +4,7 @@ import { writeAudit } from "@/domain/shared/audit";
 import { ok, err, DomainError, type Result } from "@/domain/shared/result";
 import { NEED_STATUS_LABEL, isOpenForProposals } from "@/domain/need/state-machine";
 import { transitionNeedInTx } from "@/domain/need/transition";
+import { validateAttachments } from "@/lib/uploads";
 
 export const PROPOSAL_LIMITS = {
   understandingMin: 30,
@@ -14,6 +15,7 @@ export const PROPOSAL_LIMITS = {
   durationMax: 365,
   pastCasesMax: 2000,
   contactMax: 100,
+  maxAttachments: 9,
 } as const;
 
 export interface SubmitProposalInput {
@@ -25,6 +27,8 @@ export interface SubmitProposalInput {
   pastCases?: string | null;
   /** 联系方式（可选）：留给需求方线下联系 */
   contact?: string | null;
+  /** 附件（可选）：原型图 / 方案文档，仅接受本站上传的文件地址 */
+  attachments?: string[];
 }
 
 export interface ProposalView {
@@ -39,6 +43,7 @@ export interface ProposalView {
   durationDays: number | null;
   pastCases: string | null;
   contact: string | null;
+  attachments: string[];
   status: ProposalStatus;
   createdAt: string;
 }
@@ -103,6 +108,12 @@ export class ProposalService {
     const contact = input.contact?.trim() || null;
     const quote = input.quote ?? null;
     const durationDays = input.durationDays ?? null;
+    const attachments = input.attachments ?? [];
+
+    const attachmentError = validateAttachments(attachments, PROPOSAL_LIMITS.maxAttachments);
+    if (attachmentError) {
+      return err(attachmentError, DomainError.VALIDATION);
+    }
 
     if (
       len(understanding) < PROPOSAL_LIMITS.understandingMin ||
@@ -153,6 +164,7 @@ export class ProposalService {
         durationDays,
         pastCases,
         contact,
+        attachments,
         status: ProposalStatus.SUBMITTED,
       },
       select: { id: true, status: true },
@@ -166,6 +178,7 @@ export class ProposalService {
         event: "PROPOSAL_SUBMITTED",
         proposalId: proposal.id,
         quote: quote?.toString() ?? null,
+        attachmentCount: attachments.length,
       },
     });
 
@@ -196,6 +209,7 @@ export class ProposalService {
         durationDays: true,
         pastCases: true,
         contact: true,
+        attachments: true,
         status: true,
         createdAt: true,
         builder: { select: { nickname: true, reputationScore: true } },
@@ -214,6 +228,7 @@ export class ProposalService {
         durationDays: r.durationDays,
         pastCases: r.pastCases,
         contact: r.contact,
+        attachments: r.attachments,
         status: r.status,
         createdAt: r.createdAt.toISOString(),
       })),

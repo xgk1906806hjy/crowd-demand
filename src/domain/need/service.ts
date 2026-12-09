@@ -4,6 +4,7 @@ import { writeAudit } from "@/domain/shared/audit";
 import { ok, err, DomainError, type Result } from "@/domain/shared/result";
 import { canTransition, NEED_STATUS_LABEL } from "@/domain/need/state-machine";
 import { COMMITMENT_VERSION } from "@/domain/need/commitment";
+import { validateAttachments } from "@/lib/uploads";
 
 /** 需求标题/正文长度约束：太短的描述无法让实现方判断能不能接。 */
 export const NEED_LIMITS = {
@@ -98,11 +99,9 @@ export class NeedService {
     }
 
     const attachments = input.attachments ?? [];
-    if (attachments.length > NEED_LIMITS.maxAttachments) {
-      return err(`附件最多 ${NEED_LIMITS.maxAttachments} 个`, DomainError.VALIDATION);
-    }
-    if (attachments.some((a) => typeof a !== "string" || a.length === 0)) {
-      return err("附件标识不合法", DomainError.VALIDATION);
+    const attachmentError = validateAttachments(attachments, NEED_LIMITS.maxAttachments);
+    if (attachmentError) {
+      return err(attachmentError, DomainError.VALIDATION);
     }
 
     const deadline = input.deadline ?? null;

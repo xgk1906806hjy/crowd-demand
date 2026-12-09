@@ -114,6 +114,7 @@ CREATE TABLE "Proposal" (
     "durationDays" INTEGER,
     "pastCases" TEXT,
     "contact" TEXT,
+    "attachments" TEXT[] DEFAULT ARRAY[]::TEXT[] NOT NULL,
     "status" "ProposalStatus" NOT NULL DEFAULT 'SUBMITTED',
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,

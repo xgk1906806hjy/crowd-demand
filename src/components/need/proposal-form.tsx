@@ -7,6 +7,13 @@ interface Props {
   needId: string;
 }
 
+interface Attachment {
+  url: string;
+  name: string;
+}
+
+const MAX_ATTACHMENTS = 9;
+
 /** 提交应征方案（F12）：只做信息对接，平台不代收代付。 */
 export function ProposalForm({ needId }: Props) {
   const router = useRouter();
@@ -18,11 +25,41 @@ export function ProposalForm({ needId }: Props) {
     pastCases: "",
     contact: "",
   });
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
   function update(key: keyof typeof form, value: string) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  async function uploadFiles(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setUploading(true);
+    setMessage("");
+    try {
+      for (const file of Array.from(files)) {
+        if (attachments.length >= MAX_ATTACHMENTS) {
+          setMessage(`附件最多 ${MAX_ATTACHMENTS} 个`);
+          break;
+        }
+        const body = new FormData();
+        body.append("file", file);
+        const res = await fetch("/api/uploads", { method: "POST", body });
+        const data = await res.json();
+        if (!res.ok) {
+          setMessage(data.error ?? "附件上传失败");
+          break;
+        }
+        setAttachments((prev) => [
+          ...prev,
+          { url: data.data.url as string, name: data.data.name as string },
+        ]);
+      }
+    } finally {
+      setUploading(false);
+    }
   }
 
   async function submit(e: React.FormEvent) {
@@ -40,6 +77,7 @@ export function ProposalForm({ needId }: Props) {
           durationDays: form.durationDays || null,
           pastCases: form.pastCases || null,
           contact: form.contact || null,
+          attachments: attachments.map((a) => a.url),
         }),
       });
       const data = await res.json();
@@ -142,6 +180,42 @@ export function ProposalForm({ needId }: Props) {
             onChange={(e) => update("pastCases", e.target.value)}
             className={field}
           />
+        </div>
+        <div>
+          <label htmlFor="proposal-attachments" className="text-xs font-medium text-slate-600">
+            附件（选填）
+          </label>
+          <input
+            id="proposal-attachments"
+            type="file"
+            multiple
+            accept="image/png,image/jpeg,image/webp,application/pdf"
+            disabled={uploading || busy}
+            onChange={(e) => void uploadFiles(e.target.files)}
+            className="mt-1 block w-full text-sm text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-violet-600 file:px-3 file:py-2 file:text-sm file:text-white hover:file:bg-violet-700 disabled:opacity-50"
+          />
+          <p className="mt-1 text-xs text-slate-400">
+            最多 {MAX_ATTACHMENTS} 个，单个不超过 5MB，支持 PNG / JPEG / WebP / PDF
+            {uploading && "（上传中…）"}
+          </p>
+          {attachments.length > 0 && (
+            <ul className="mt-2 space-y-1 text-xs text-slate-600">
+              {attachments.map((a) => (
+                <li key={a.url} className="flex items-center justify-between gap-2">
+                  <a href={a.url} target="_blank" rel="noreferrer" className="truncate hover:underline">
+                    {a.name}
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((x) => x.url !== a.url))}
+                    className="text-rose-600 hover:underline"
+                  >
+                    移除
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
 

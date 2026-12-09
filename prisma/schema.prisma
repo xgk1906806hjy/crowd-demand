@@ -191,6 +191,8 @@ model Proposal {
   pastCases     String?        @db.Text
   /// 联系方式（可选）：应征方主动留下，便于需求方线下联系
   contact       String?
+  /// 附件（v0.9）：原型图 / 方案文档等，仅支持本站上传的文件地址
+  attachments   String[]       @default([])
   status        ProposalStatus @default(SUBMITTED)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt

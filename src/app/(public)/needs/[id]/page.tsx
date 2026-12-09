@@ -180,6 +180,7 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
                         <div className="mt-1 text-sm text-slate-700">
                           {p.quote ? `预估费用 ${displayMoney(p.quote)}` : "费用面议"}
                           {p.durationDays ? ` · 工期 ${p.durationDays} 天` : ""}
+                          {p.attachments.length > 0 ? ` · 附件 ${p.attachments.length} 个` : ""}
                         </div>
                         {p.contact && (
                           <div className="mt-1 text-xs text-slate-500">
@@ -215,6 +216,35 @@ export default async function NeedDetailPage({ params }: { params: Promise<{ id:
                           <div>
                             <div className="text-xs font-medium text-slate-500">过往案例</div>
                             <p className="whitespace-pre-wrap text-slate-700">{p.pastCases}</p>
+                          </div>
+                        )}
+                        {p.attachments.length > 0 && (
+                          <div>
+                            <div className="text-xs font-medium text-slate-500">
+                              附件（{p.attachments.length}）
+                            </div>
+                            <div className="mt-1 grid gap-2 sm:grid-cols-3">
+                              {p.attachments.map((a) => (
+                                <div
+                                  key={a}
+                                  className="overflow-hidden rounded-lg border border-slate-200"
+                                >
+                                  {isImagePath(a) ? (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img src={a} alt="应征附件" className="h-24 w-full object-cover" />
+                                  ) : (
+                                    <a
+                                      href={a}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="block truncate px-3 py-2 text-xs text-slate-600 hover:underline"
+                                    >
+                                      {a.split("/").pop()}
+                                    </a>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
                           </div>
                         )}
                       </div>

@@ -27,6 +27,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     durationDays?: unknown;
     pastCases?: unknown;
     contact?: unknown;
+    attachments?: unknown;
   };
   try {
     body = (await req.json()) as typeof body;
@@ -36,6 +37,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   if (typeof body.understanding !== "string" || typeof body.spec !== "string") {
     return toResponse(err("需求理解与实现思路不能为空", DomainError.VALIDATION));
+  }
+
+  // 附件只接受站内上传返回的地址，非法值在领域层再校验一次
+  const attachments = Array.isArray(body.attachments)
+    ? body.attachments.filter((a): a is string => typeof a === "string")
+    : [];
+  if (Array.isArray(body.attachments) && attachments.length !== body.attachments.length) {
+    return toResponse(err("附件格式不正确", DomainError.VALIDATION));
   }
 
   // 预估费用与工期均为可选项，留空表示面议 / 待沟通
@@ -60,6 +69,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     durationDays,
     pastCases: typeof body.pastCases === "string" ? body.pastCases : null,
     contact: typeof body.contact === "string" ? body.contact : null,
+    attachments,
   });
 
   return toResponse(result);

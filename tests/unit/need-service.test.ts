@@ -190,7 +190,45 @@ describe("NeedService 需求发布（F04 / F34）", () => {
   it("附件超过 9 个被拒绝", async () => {
     const res = await service.create("u1", {
       ...validInput,
-      attachments: Array.from({ length: 10 }, (_, i) => `/uploads/a${i}.png`),
+      attachments: Array.from(
+        { length: 10 },
+        (_, i) => `/api/files/0000000${i}-2222-3333-4444-555555555555.png`,
+      ),
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
+  });
+
+  it("合法站内附件可发布", async () => {
+    const attachments = ["/api/files/fcc7b8a6-7340-45a2-a851-71661382d3cc.jpg"];
+    const res = await service.create("u1", { ...validInput, attachments });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(ctx.needs.get(res.value.id)!.attachments).toEqual(attachments);
+  });
+
+  it("外链附件被拒绝", async () => {
+    const res = await service.create("u1", {
+      ...validInput,
+      attachments: ["https://evil.example.com/x.png"],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
+  });
+
+  it("javascript 协议附件被拒绝（防存储型 XSS）", async () => {
+    const res = await service.create("u1", {
+      ...validInput,
+      attachments: ["javascript:alert(1)"],
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.code).toBe("VALIDATION");
+  });
+
+  it("路径穿越附件被拒绝", async () => {
+    const res = await service.create("u1", {
+      ...validInput,
+      attachments: ["/api/files/../../../etc/passwd.png"],
     });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.code).toBe("VALIDATION");
